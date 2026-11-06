@@ -1,0 +1,97 @@
+"""Worker agent: an LLM that solves a DABench question by writing Python, step by step.
+
+Every step is logged to a structured trace (thought, code, output, error), which is what
+the diagnosers will read later. Gold answers are never given to the model.
+"""
+import re
+import time
+
+import requests
+
+from .executor import Executor
+
+SYSTEM_PROMPT = """You are a data analyst. Solve the task by writing Python code.
+The CSV file is at: {csv_path}
+pandas, numpy, scipy and scikit-learn are available.
+
+Rules:
+- Work in small steps. In each reply, write a short thought, then ONE ```python code block.
+- Always print() the values you need to see. You will receive the printed output.
+- Variables persist between steps.
+- When you have the answer, reply with no code block and a line starting with
+  FINAL ANSWER: followed by the answer in exactly the required format."""
+
+USER_PROMPT = """Question: {question}
+Constraints: {constraints}
+Required answer format: {format}"""
+
+CODE_RE = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.DOTALL)
+FINAL_RE = re.compile(r"FINAL ANSWER:\s*(.*)", re.DOTALL | re.IGNORECASE)
+
+
+class OllamaLLM:
+    """Minimal client for a local Ollama server (no API key)."""
+
+    def __init__(self, model="qwen3:8b", host="http://localhost:11434", temperature=0.0,
+                 num_ctx=8192, seed=0):
+        self.model, self.host = model, host
+        self.options = {"temperature": temperature, "num_ctx": num_ctx, "seed": seed}
+
+    def chat(self, messages):
+        r = requests.post(
+            f"{self.host}/api/chat",
+            json={"model": self.model, "messages": messages, "stream": False,
+                  "think": False, "options": self.options},
+            timeout=600,
+        )
+        r.raise_for_status()
+        data = r.json()
+        usage = {"prompt_tokens": data.get("prompt_eval_count", 0),
+                 "completion_tokens": data.get("eval_count", 0)}
+        return data["message"]["content"], usage
+
+
+def _strip_think(text):
+    return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+
+
+def run_agent(task, llm, max_steps=8, timeout=60):
+    """Run the worker on one task and return its trace (a plain dict, JSON-serialisable)."""
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT.format(csv_path=task["csv_path"])},
+        {"role": "user", "content": USER_PROMPT.format(**task)},
+    ]
+    ex = Executor(timeout=timeout)
+    trace = {"task_id": task["id"], "file_name": task["file_name"], "level": task["level"],
+             "concepts": task["concepts"], "model": llm.model, "steps": [],
+             "final_answer": None, "stop_reason": None, "tokens": 0}
+    t0 = time.time()
+    for i in range(max_steps):
+        reply, usage = llm.chat(messages)
+        reply = _strip_think(reply)
+        trace["tokens"] += usage["prompt_tokens"] + usage["completion_tokens"]
+        messages.append({"role": "assistant", "content": reply})
+
+        code_match = CODE_RE.search(reply)
+        final_match = FINAL_RE.search(reply)
+        if final_match and not code_match:
+            trace["final_answer"] = final_match.group(1).strip()
+            trace["stop_reason"] = "answered"
+            break
+        if not code_match:
+            trace["steps"].append({"step": i, "thought": reply, "code": None, "output": "", "error": None})
+            messages.append({"role": "user", "content": "Write one ```python code block, or give the FINAL ANSWER."})
+            continue
+
+        code = code_match.group(1)
+        result = ex.run(code)
+        thought = reply[: code_match.start()].strip()
+        trace["steps"].append({"step": i, "thought": thought, "code": code, **result})
+        feedback = f"Output:\n{result['output'] or '(no output)'}"
+        if result["error"]:
+            feedback += f"\nError:\n{result['error']}"
+        messages.append({"role": "user", "content": feedback})
+    else:
+        trace["stop_reason"] = "max_steps"
+    trace["seconds"] = round(time.time() - t0, 1)
+    return trace
