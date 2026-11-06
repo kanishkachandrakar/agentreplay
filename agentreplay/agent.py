@@ -57,16 +57,43 @@ def _strip_think(text):
 
 def run_agent(task, llm, max_steps=8, timeout=60):
     """Run the worker on one task and return its trace (a plain dict, JSON-serialisable)."""
-    messages = [
+    messages = initial_messages(task)
+    trace = new_trace(task, llm)
+    t0 = time.time()
+    continue_agent(llm, messages, Executor(timeout=timeout), trace, start_step=0, max_steps=max_steps)
+    trace["seconds"] = round(time.time() - t0, 1)
+    return trace
+
+
+NUDGE = "Write one ```python code block, or give the FINAL ANSWER."
+
+
+def initial_messages(task):
+    return [
         {"role": "system", "content": SYSTEM_PROMPT.format(csv_path=task["csv_path"])},
         {"role": "user", "content": USER_PROMPT.format(**task)},
     ]
-    ex = Executor(timeout=timeout)
-    trace = {"task_id": task["id"], "file_name": task["file_name"], "level": task["level"],
-             "concepts": task["concepts"], "model": llm.model, "steps": [],
-             "final_answer": None, "stop_reason": None, "tokens": 0}
-    t0 = time.time()
-    for i in range(max_steps):
+
+
+def new_trace(task, llm):
+    return {"task_id": task["id"], "file_name": task["file_name"], "level": task["level"],
+            "concepts": task["concepts"], "model": llm.model, "steps": [],
+            "final_answer": None, "stop_reason": None, "tokens": 0}
+
+
+def feedback_message(result):
+    text = f"Output:\n{result['output'] or '(no output)'}"
+    if result["error"]:
+        text += f"\nError:\n{result['error']}"
+    return {"role": "user", "content": text}
+
+
+def continue_agent(llm, messages, ex, trace, start_step, max_steps):
+    """Run the agent loop from `start_step` until it answers or reaches `max_steps` total steps.
+
+    Used both for fresh runs (start_step=0) and for replay after a repaired step.
+    """
+    for i in range(start_step, max_steps):
         reply, usage = llm.chat(messages)
         reply = _strip_think(reply)
         trace["tokens"] += usage["prompt_tokens"] + usage["completion_tokens"]
@@ -77,21 +104,16 @@ def run_agent(task, llm, max_steps=8, timeout=60):
         if final_match and not code_match:
             trace["final_answer"] = final_match.group(1).strip()
             trace["stop_reason"] = "answered"
-            break
+            return trace
         if not code_match:
             trace["steps"].append({"step": i, "thought": reply, "code": None, "output": "", "error": None})
-            messages.append({"role": "user", "content": "Write one ```python code block, or give the FINAL ANSWER."})
+            messages.append({"role": "user", "content": NUDGE})
             continue
 
         code = code_match.group(1)
         result = ex.run(code)
         thought = reply[: code_match.start()].strip()
         trace["steps"].append({"step": i, "thought": thought, "code": code, **result})
-        feedback = f"Output:\n{result['output'] or '(no output)'}"
-        if result["error"]:
-            feedback += f"\nError:\n{result['error']}"
-        messages.append({"role": "user", "content": feedback})
-    else:
-        trace["stop_reason"] = "max_steps"
-    trace["seconds"] = round(time.time() - t0, 1)
+        messages.append(feedback_message(result))
+    trace["stop_reason"] = "max_steps"
     return trace

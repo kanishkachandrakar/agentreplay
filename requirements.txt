@@ -1,7 +1,9 @@
-pandas
+# pandas 2 matches Colab, so recorded traces replay with identical output on any machine
+pandas>=2.2,<3
 numpy
 scipy
 scikit-learn
 statsmodels
 matplotlib
 requests
+pytest

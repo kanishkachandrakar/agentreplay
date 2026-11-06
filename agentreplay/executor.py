@@ -42,7 +42,11 @@ class Executor:
         finally:
             signal.alarm(0)
             signal.signal(signal.SIGALRM, old)
-        out = buf.getvalue()
-        if len(out) > self.max_output:
-            out = out[: self.max_output] + f"\n...[truncated {len(out) - self.max_output} chars]"
-        return {"output": out, "error": error}
+        return {"output": self._cap(buf.getvalue(), self.max_output),
+                "error": self._cap(error, 1000) if error else None}
+
+    @staticmethod
+    def _cap(text, limit):
+        if len(text) <= limit:
+            return text
+        return text[:limit] + f"\n...[truncated {len(text) - limit} chars]"
