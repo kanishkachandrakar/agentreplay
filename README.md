@@ -37,3 +37,8 @@ python -m scripts.run_pilot --model qwen3:8b --n 50
 ## Data
 DABench is downloaded at runtime from the InfiAgent repository (Apache-2.0) and is not
 stored here.
+
+## Frozen models
+- Worker: `qwen3:8b` via Ollama, model ID `500a1f067a9f`, temperature 0, seed 0, frozen 2026-11-06.
+- Pilot (50 dev questions): 38% failure rate, 18.1 s and 3.4 steps per question on average
+  (`results/pilot/qwen3-8b_20261106-0703/summary.json`).

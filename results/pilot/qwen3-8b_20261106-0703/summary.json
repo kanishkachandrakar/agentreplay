@@ -1,0 +1,517 @@
+{
+  "report": {
+    "model": "qwen3:8b",
+    "n": 50,
+    "failure_rate": 0.38,
+    "failure_types": {
+      "correct": 31,
+      "wrong_value": 10,
+      "no_answer(max_steps)": 5,
+      "bad_format": 4
+    },
+    "avg_seconds": 18.1,
+    "avg_steps": 3.36
+  },
+  "per_task": [
+    {
+      "task_id": 757,
+      "level": "medium",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 2269,
+      "seconds": 11.0,
+      "steps": 2
+    },
+    {
+      "task_id": 759,
+      "level": "hard",
+      "correct": false,
+      "failure_type": "wrong_value",
+      "stop_reason": "answered",
+      "tokens": 5321,
+      "seconds": 17.7,
+      "steps": 4
+    },
+    {
+      "task_id": 324,
+      "level": "easy",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 1381,
+      "seconds": 5.8,
+      "steps": 2
+    },
+    {
+      "task_id": 208,
+      "level": "easy",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 1691,
+      "seconds": 8.2,
+      "steps": 2
+    },
+    {
+      "task_id": 651,
+      "level": "medium",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 1125,
+      "seconds": 8.3,
+      "steps": 1
+    },
+    {
+      "task_id": 755,
+      "level": "easy",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 1359,
+      "seconds": 7.0,
+      "steps": 2
+    },
+    {
+      "task_id": 447,
+      "level": "medium",
+      "correct": false,
+      "failure_type": "wrong_value",
+      "stop_reason": "answered",
+      "tokens": 6752,
+      "seconds": 27.5,
+      "steps": 5
+    },
+    {
+      "task_id": 25,
+      "level": "easy",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 790,
+      "seconds": 5.3,
+      "steps": 1
+    },
+    {
+      "task_id": 247,
+      "level": "medium",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 3069,
+      "seconds": 14.7,
+      "steps": 3
+    },
+    {
+      "task_id": 656,
+      "level": "hard",
+      "correct": false,
+      "failure_type": "wrong_value",
+      "stop_reason": "answered",
+      "tokens": 5117,
+      "seconds": 17.6,
+      "steps": 4
+    },
+    {
+      "task_id": 587,
+      "level": "medium",
+      "correct": false,
+      "failure_type": "no_answer(max_steps)",
+      "stop_reason": "max_steps",
+      "tokens": 10375,
+      "seconds": 42.6,
+      "steps": 8
+    },
+    {
+      "task_id": 452,
+      "level": "hard",
+      "correct": false,
+      "failure_type": "no_answer(max_steps)",
+      "stop_reason": "max_steps",
+      "tokens": 11483,
+      "seconds": 46.2,
+      "steps": 8
+    },
+    {
+      "task_id": 419,
+      "level": "hard",
+      "correct": false,
+      "failure_type": "wrong_value",
+      "stop_reason": "answered",
+      "tokens": 8432,
+      "seconds": 26.0,
+      "steps": 5
+    },
+    {
+      "task_id": 572,
+      "level": "hard",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 7193,
+      "seconds": 25.2,
+      "steps": 5
+    },
+    {
+      "task_id": 214,
+      "level": "hard",
+      "correct": false,
+      "failure_type": "bad_format",
+      "stop_reason": "answered",
+      "tokens": 6626,
+      "seconds": 24.3,
+      "steps": 5
+    },
+    {
+      "task_id": 526,
+      "level": "easy",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 971,
+      "seconds": 7.7,
+      "steps": 1
+    },
+    {
+      "task_id": 643,
+      "level": "easy",
+      "correct": false,
+      "failure_type": "bad_format",
+      "stop_reason": "answered",
+      "tokens": 2514,
+      "seconds": 12.4,
+      "steps": 3
+    },
+    {
+      "task_id": 277,
+      "level": "medium",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 2102,
+      "seconds": 8.5,
+      "steps": 2
+    },
+    {
+      "task_id": 116,
+      "level": "medium",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 2671,
+      "seconds": 12.9,
+      "steps": 3
+    },
+    {
+      "task_id": 207,
+      "level": "easy",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 1135,
+      "seconds": 8.3,
+      "steps": 1
+    },
+    {
+      "task_id": 234,
+      "level": "easy",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 1956,
+      "seconds": 11.5,
+      "steps": 2
+    },
+    {
+      "task_id": 575,
+      "level": "hard",
+      "correct": false,
+      "failure_type": "wrong_value",
+      "stop_reason": "answered",
+      "tokens": 10351,
+      "seconds": 22.5,
+      "steps": 6
+    },
+    {
+      "task_id": 418,
+      "level": "medium",
+      "correct": false,
+      "failure_type": "wrong_value",
+      "stop_reason": "answered",
+      "tokens": 1670,
+      "seconds": 9.6,
+      "steps": 2
+    },
+    {
+      "task_id": 451,
+      "level": "easy",
+      "correct": false,
+      "failure_type": "bad_format",
+      "stop_reason": "answered",
+      "tokens": 2972,
+      "seconds": 15.1,
+      "steps": 3
+    },
+    {
+      "task_id": 760,
+      "level": "medium",
+      "correct": false,
+      "failure_type": "wrong_value",
+      "stop_reason": "answered",
+      "tokens": 2732,
+      "seconds": 15.2,
+      "steps": 3
+    },
+    {
+      "task_id": 278,
+      "level": "easy",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 3957,
+      "seconds": 13.2,
+      "steps": 4
+    },
+    {
+      "task_id": 453,
+      "level": "hard",
+      "correct": false,
+      "failure_type": "no_answer(max_steps)",
+      "stop_reason": "max_steps",
+      "tokens": 11663,
+      "seconds": 57.3,
+      "steps": 8
+    },
+    {
+      "task_id": 209,
+      "level": "medium",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 1950,
+      "seconds": 8.7,
+      "steps": 2
+    },
+    {
+      "task_id": 282,
+      "level": "hard",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 2683,
+      "seconds": 13.1,
+      "steps": 3
+    },
+    {
+      "task_id": 255,
+      "level": "easy",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 2331,
+      "seconds": 13.2,
+      "steps": 2
+    },
+    {
+      "task_id": 26,
+      "level": "easy",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 1751,
+      "seconds": 9.0,
+      "steps": 2
+    },
+    {
+      "task_id": 24,
+      "level": "easy",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 1148,
+      "seconds": 4.8,
+      "steps": 2
+    },
+    {
+      "task_id": 27,
+      "level": "medium",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 3220,
+      "seconds": 14.7,
+      "steps": 3
+    },
+    {
+      "task_id": 588,
+      "level": "medium",
+      "correct": false,
+      "failure_type": "wrong_value",
+      "stop_reason": "answered",
+      "tokens": 4337,
+      "seconds": 25.1,
+      "steps": 4
+    },
+    {
+      "task_id": 756,
+      "level": "medium",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 2500,
+      "seconds": 13.0,
+      "steps": 2
+    },
+    {
+      "task_id": 321,
+      "level": "easy",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 3418,
+      "seconds": 18.1,
+      "steps": 3
+    },
+    {
+      "task_id": 586,
+      "level": "easy",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 3474,
+      "seconds": 22.2,
+      "steps": 3
+    },
+    {
+      "task_id": 473,
+      "level": "easy",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 1281,
+      "seconds": 11.7,
+      "steps": 1
+    },
+    {
+      "task_id": 210,
+      "level": "hard",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 4373,
+      "seconds": 16.8,
+      "steps": 4
+    },
+    {
+      "task_id": 590,
+      "level": "hard",
+      "correct": false,
+      "failure_type": "no_answer(max_steps)",
+      "stop_reason": "max_steps",
+      "tokens": 9394,
+      "seconds": 26.4,
+      "steps": 8
+    },
+    {
+      "task_id": 250,
+      "level": "medium",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 4294,
+      "seconds": 16.0,
+      "steps": 4
+    },
+    {
+      "task_id": 649,
+      "level": "easy",
+      "correct": false,
+      "failure_type": "wrong_value",
+      "stop_reason": "answered",
+      "tokens": 2195,
+      "seconds": 12.3,
+      "steps": 3
+    },
+    {
+      "task_id": 254,
+      "level": "medium",
+      "correct": false,
+      "failure_type": "wrong_value",
+      "stop_reason": "answered",
+      "tokens": 1374,
+      "seconds": 11.4,
+      "steps": 1
+    },
+    {
+      "task_id": 529,
+      "level": "hard",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 3278,
+      "seconds": 13.6,
+      "steps": 3
+    },
+    {
+      "task_id": 424,
+      "level": "hard",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 5530,
+      "seconds": 22.1,
+      "steps": 4
+    },
+    {
+      "task_id": 326,
+      "level": "hard",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 2886,
+      "seconds": 15.5,
+      "steps": 2
+    },
+    {
+      "task_id": 252,
+      "level": "medium",
+      "correct": false,
+      "failure_type": "no_answer(max_steps)",
+      "stop_reason": "max_steps",
+      "tokens": 11271,
+      "seconds": 55.8,
+      "steps": 8
+    },
+    {
+      "task_id": 472,
+      "level": "easy",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 767,
+      "seconds": 5.6,
+      "steps": 1
+    },
+    {
+      "task_id": 28,
+      "level": "hard",
+      "correct": false,
+      "failure_type": "bad_format",
+      "stop_reason": "answered",
+      "tokens": 42326,
+      "seconds": 64.4,
+      "steps": 7
+    },
+    {
+      "task_id": 480,
+      "level": "hard",
+      "correct": true,
+      "failure_type": "correct",
+      "stop_reason": "answered",
+      "tokens": 1013,
+      "seconds": 8.9,
+      "steps": 1
+    }
+  ]
+}
