@@ -1,0 +1,36 @@
+{
+  "n_tasks": 19,
+  "complete_attempts": 5,
+  "recovery_attempt_1": 0.158,
+  "mean_single_attempt_recovery": 0.189,
+  "recovery_within_k": {
+    "1": 0.158,
+    "2": 0.211,
+    "3": 0.316,
+    "4": 0.421,
+    "5": 0.474
+  },
+  "mean_cost_per_attempt": {
+    "tokens": 6168.242,
+    "completion_tokens": 795.526,
+    "llm_calls": 5.379,
+    "tool_calls": 4.579,
+    "steps": 4.579,
+    "seconds": 31.102
+  },
+  "recovery_within_k_by_orig_failure_type": {
+    "bad_format": {
+      "n": 4,
+      "recovered": 3
+    },
+    "no_answer(max_steps)": {
+      "n": 5,
+      "recovered": 3
+    },
+    "wrong_value": {
+      "n": 10,
+      "recovered": 3
+    }
+  },
+  "unresolved_harness_errors": 0
+}

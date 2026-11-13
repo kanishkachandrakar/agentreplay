@@ -11,17 +11,20 @@ step, repairs it, replays the run in a clean environment, and checks the answer.
 ## Status
 - [x] Data loader with CSV-grouped dev/held-out split (77 / 180 questions)
 - [x] Worker agent, sandboxed executor, trace logger, official-rule scoring
-- [ ] Pilot run and model freeze
-- [ ] Baselines: restart, error-only repair
+- [x] Pilot run and model freeze
+- [x] Baselines: restart, error-only repair
 - [ ] LangGraph loop: diagnose (3-agent voting) → repair → replay → check
 - [ ] Evaluation and demo
 
 ## Layout
 ```
 agentreplay/   data.py (DABench + splits), agent.py (worker + traces),
-               executor.py (sandboxed steps), scoring.py (closed-form scoring)
-scripts/       run_pilot.py
-notebooks/     pilot.ipynb (Colab)
+               executor.py (sandboxed steps), scoring.py (closed-form scoring),
+               replay.py (replay from a repaired step), baselines.py (restart, error-only)
+scripts/       run_pilot.py, run_baselines.py, show_trace.py, agreement.py
+notebooks/     pilot.ipynb, baselines.ipynb (Colab)
+docs/          labeling_guide.md, label_sheet_template.csv
+tests/         unit tests, no GPU needed (python -m pytest tests -q)
 results/       run outputs (traces are git-ignored; summaries are committed)
 CHANGES.md     deviations from the proposal, with reasons
 ```
@@ -33,6 +36,13 @@ Open `notebooks/pilot.ipynb` in Colab with a T4 GPU and run all cells. Locally, 
 pip install -r requirements.txt
 python -m scripts.run_pilot --model qwen3:8b --n 50
 ```
+## Run the baselines
+Open `notebooks/baselines.ipynb` in Colab with a T4 GPU and run all cells. Locally, with Ollama
+running and the frozen `qwen3:8b` pulled:
+```
+python -m scripts.run_baselines --method restart --attempts 5
+python -m scripts.run_baselines --method error_only --attempts 3 --traces_dir <folder with the pilot's trace_<id>.json files>
+```
 
 ## Data
 DABench is downloaded at runtime from the InfiAgent repository (Apache-2.0) and is not
@@ -42,3 +52,9 @@ stored here.
 - Worker: `qwen3:8b` via Ollama, model ID `500a1f067a9f`, temperature 0, seed 0, frozen 2026-11-06.
 - Pilot (50 dev questions): 38% failure rate, 18.1 s and 3.4 steps per question on average
   (`results/pilot/qwen3-8b_20261106-0703/summary.json`).
+
+## Results so far
+- Baselines on the 19 failed dev runs (Colab T4, 2026-11-12): restart fixes 15.8% on attempt 1
+  and 31.6% within 3 attempts (6.2k tokens per attempt); error-only fixes 21.1% and 31.6%
+  (7.7k tokens per attempt). Details: `results/baselines/qwen3-8b_20261106-0703/README.md`.
+

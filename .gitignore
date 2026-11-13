@@ -8,3 +8,19 @@ data/InfiAgent/
 # large or temporary run outputs; commit summaries deliberately
 results/**/trace_*.json
 ollama.log
+# macOS and editor files
+.DS_Store
+__MACOSX/
+.vscode/
+# secrets and credentials: never commit these
+.env*
+*.pem
+*.key
+credentials*.json
+token*.json
+# local environments and downloads
+venv/
+*.zip
+# personal label sheets stay local until both labelers finish (docs/labeling_guide.md);
+# add them later on purpose with: git add -f labels/labels_*.csv
+labels/labels_*.csv
