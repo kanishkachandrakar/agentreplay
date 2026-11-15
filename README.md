@@ -73,4 +73,8 @@ stored here.
 - Baselines on the 19 failed dev runs (Colab T4, 2026-11-12): restart fixes 15.8% on attempt 1
   and 31.6% within 3 attempts (6.2k tokens per attempt); error-only fixes 21.1% and 31.6%
   (7.7k tokens per attempt). Details: `results/baselines/qwen3-8b_20261106-0703/README.md`.
+- Diagnose → repair → replay on the same 19 runs (teacher `qwen3:14b`, ID `bdbd181c33f2`, forward
+  prompt; Colab T4, 2026-11-15): fixes 26.3% in one attempt (21.1% by code repairs, plus 1
+  format-only `FINAL` fix), no abstentions, 7.5k tokens per task. Rows and summaries:
+  `results/repair/qwen3-8b_20261106-0703/` (also 14B-backward and 8B-forward diagnoses for voting).
 
