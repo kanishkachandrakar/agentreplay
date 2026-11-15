@@ -5,7 +5,8 @@ Usage (from the repo root):
 
 Each folder holds one diagnoser's diagnoses.jsonl. Prints, per diagnoser and for the majority
 (a faulty_step named by at least 2 diagnosers): exact faulty_step accuracy, category accuracy,
-how many step-0 predictions were right, and a predicted-vs-labeled confusion table.
+accuracy on tasks labeled FINAL (format-only failures), how many step-0 predictions were right,
+and a predicted-vs-labeled confusion table.
 Key rows with no faulty_step yet are skipped and counted, so a half-filled key still works.
 """
 import argparse
@@ -78,12 +79,15 @@ def score(key, preds):
     """Accuracy of `preds` on the labeled tasks. A task with no diagnosis counts as wrong."""
     pairs = [(preds.get(t, {"faulty_step": MISSING, "category": None}), lab) for t, lab in key.items()]
     with_cat = [(p, lab) for p, lab in pairs if lab["category"] is not None]
+    final = [p["faulty_step"] == "FINAL" for p, lab in pairs if lab["faulty_step"] == "FINAL"]
     step0 = [lab["faulty_step"] == "0" for p, lab in pairs if p["faulty_step"] == "0"]
     return {
         "n": len(pairs),
         "step_correct": sum(p["faulty_step"] == lab["faulty_step"] for p, lab in pairs),
         "category_n": len(with_cat),
         "category_correct": sum(p["category"] == lab["category"] for p, lab in with_cat),
+        "final_labeled": len(final),
+        "final_correct": sum(final),
         "step0_predicted": len(step0),
         "step0_correct": sum(step0),
         "confusion": collections.Counter((p["faulty_step"], lab["faulty_step"]) for p, lab in pairs),
@@ -102,6 +106,7 @@ def report(name, s):
     lines = [f"\n== {name} ==",
              f"faulty_step accuracy:    {_frac(s['step_correct'], s['n'])}",
              f"category accuracy:       {_frac(s['category_correct'], s['category_n'])}",
+             f"FINAL labels found:      {_frac(s['final_correct'], s['final_labeled'])}",
              f"step-0 predictions right: {_frac(s['step0_correct'], s['step0_predicted'])}",
              "confusion (rows: predicted, columns: labeled):"]
     preds = sorted({p for p, _ in s["confusion"]}, key=_order)

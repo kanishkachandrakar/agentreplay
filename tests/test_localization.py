@@ -63,6 +63,8 @@ def test_score_one_diagnoser(tmp_path):
     assert s["n"] == 4 and s["step_correct"] == 3              # wrong only on task 2
     assert s["category_n"] == 3 and s["category_correct"] == 2  # task 4 has no category label
     assert (s["step0_predicted"], s["step0_correct"]) == (2, 1)
+    assert (s["final_labeled"], s["final_correct"]) == (1, 1)
+    assert (score(key, b)["final_labeled"], score(key, b)["final_correct"]) == (1, 0)  # said step 1
     assert s["confusion"][("0", "2")] == 1 and s["confusion"][("FINAL", "FINAL")] == 1
     s = score(key, c)  # no diagnosis for task 4: counted as wrong
     assert s["confusion"][("missing", "1")] == 1 and s["step_correct"] == 1
@@ -86,6 +88,7 @@ def test_report_and_cli(tmp_path, capsys, monkeypatch):
     _, folders = three(tmp_path)
     text = report("a", score(read_key(key)[0], read_diagnoses(folders[0])))
     assert "faulty_step accuracy:    3/4 (75%)" in text and "step-0 predictions right: 1/2 (50%)" in text
+    assert "FINAL labels found:      1/1 (100%)" in text
     monkeypatch.setattr("sys.argv", ["localization", key, *folders])
     main()
     out = capsys.readouterr().out
