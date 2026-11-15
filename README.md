@@ -8,6 +8,35 @@ A small open-weight worker agent answers data-analysis questions from
 Each step is logged as a structured trace. When a run fails, AgentReplay localizes the faulty
 step, repairs it, replays the run in a clean environment, and checks the answer.
 
+## Who this is for
+Developers debugging data-analysis agents built on small open-weight models that run locally:
+teams that can't use paid APIs, whose data shouldn't leave the machine, or who have one
+consumer GPU. Everything here runs on Ollama with no API keys.
+
+## Hypotheses and assumptions
+- **H1:** Repairing the faulty step and replaying from there recovers more failed runs than
+  restarting or retrying with the error message, at the same token budget.
+- **H2:** Voting among several diagnosers finds the faulty step more accurately than a single
+  diagnoser.
+- **H3:** How often a failure can be recovered depends on its type (for example, a misread
+  question versus a code error versus a formatting slip).
+
+We assume:
+- **An oracle tells us which runs failed.** Repair starts only on runs the DABench scorer marked
+  wrong. In real use that signal would come from a test, a user, or a reviewer.
+- **Recorded steps replay the same way.** Re-running the steps before the repair gives the same
+  outputs as the original run. Replay checks this and records any step that differs.
+
+## Scope
+- **Data:** the public InfiAgent-DABench dev set: 257 questions over 52 CSV files. Prompts are
+  tuned on 77 dev questions; 180 questions are held out for evaluation.
+- **Models:** `qwen3:8b` as the worker, `qwen3:14b` as the teacher, via Ollama.
+- **Hardware:** a single Colab T4 GPU.
+- **What the results cover:** closed-form data-analysis questions answered by writing Python, with
+  these models and this step budget (8 steps).
+- **What they don't cover:** other agent types (web, tool use, multi-agent apps), larger or
+  closed models, open-ended answers without an exact scorer, or failures that no oracle flags.
+
 ## Status
 - [x] Data loader with CSV-grouped dev/held-out split (77 / 180 questions)
 - [x] Worker agent, sandboxed executor, trace logger, official-rule scoring
