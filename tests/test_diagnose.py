@@ -395,3 +395,113 @@ def test_final_repair_retries_a_badly_formatted_answer(task):
     # With the format check off, a quoted answer is accepted at once (ablation).
     fix = repair(task, trace, d, ScriptedLLM(['FINAL ANSWER: @mean_f["68.0"]']), check_format=False)
     assert fix["format_ok"] and fix["llm_calls"] == 1
+
+
+# ---- v2 runner: versioned rows, format check before repair and after replay, flags ------------
+
+def logged_llm(name, replies, order):
+    class Logged(ScriptedLLM):
+        def chat(self, messages):
+            order.append(self.model)
+            return super().chat(messages)
+    llm = Logged(replies)
+    llm.model = name
+    return llm
+
+
+def one_task(task):
+    trace = failed_trace(task)
+    return [task], {task["id"]: trace}
+
+
+def rows_of(path):
+    return [json.loads(x) for x in open(path)]
+
+
+def test_every_row_records_the_prompt_version(task, tmp_path):
+    tasks, traces = one_task(task)
+    run(tasks, traces, ScriptedLLM([DIAG_STEP1, FIX_STEP1]), ScriptedLLM(["FINAL ANSWER: @mean_f[68.0]"]),
+        "forward", str(tmp_path), log=lambda *_: None)
+    for name in ("diagnoses", "repairs", "replays", "outcomes"):
+        assert {r["prompt_version"] for r in rows_of(tmp_path / f"{name}.jsonl")} == {"v2"}
+    assert json.load(open(tmp_path / "summary.json"))["prompt_version"] == "v2"
+
+
+def test_folder_with_v1_rows_is_refused(task, tmp_path):
+    tasks, traces = one_task(task)
+    with open(tmp_path / "diagnoses.jsonl", "w") as f:  # a v1 row: no prompt_version field
+        f.write(json.dumps({"task_id": 1, "diagnoser_model": "scripted", "prompt": "forward",
+                            "harness_error": None}) + "\n")
+    with pytest.raises(ValueError, match="prompt_version='v1'"):
+        run(tasks, traces, ScriptedLLM([]), NoCalls(), "forward", str(tmp_path), log=lambda *_: None)
+
+
+def test_default_out_folder_names():
+    from scripts.run_repair import default_out
+    assert default_out("results/pilot/p1/", "qwen3:14b", "forward", False, True).endswith("p1/qwen3-14b_forward_v2")
+    assert default_out("p1", "qwen3:8b", "backward", True, True).endswith("qwen3-8b_backward_v2")
+    assert default_out("p1", "qwen3:14b", "forward", False, False).endswith("qwen3-14b_forward_v2_nofmt")
+
+
+def test_malformed_original_answer_goes_to_final_repair(task, tmp_path):
+    tasks, traces = one_task(task)
+    traces[1]["final_answer"] = "The mean is 68.0 F."  # no @mean_f[...]
+    order = []
+    teacher = logged_llm("teacher", [DIAG_STEP1, "FINAL ANSWER: @mean_f[68.0]"], order)
+    _, s = run(tasks, traces, teacher, logged_llm("worker", [], order), "forward", str(tmp_path),
+               log=lambda *_: None)
+    assert order == ["teacher", "teacher"]  # no code repair, no worker call
+    rep = rows_of(tmp_path / "repairs.jsonl")[0]
+    assert rep["route"] == "format_check" and rep["format_problems_before"] == ["@mean_f is missing"]
+    assert "@mean_f is missing" in teacher.prompts[1][1]["content"]
+    o = rows_of(tmp_path / "outcomes.jsonl")[0]
+    assert o["faulty_step"] == 1 and o["bucket"] == "final_answer" and o["recovered"]
+    assert o["final_source"] == "format_check_before_repair"
+    assert s["recovered_by_code_repair"] == 0 and s["recovered_by_final_answer_repair"] == 1
+    assert s["final_answer_sources"] == {"format_check_before_repair": {"n": 1, "recovered": 1}}
+
+
+def test_malformed_replayed_answer_gets_one_format_fix(task, tmp_path):
+    tasks, traces = one_task(task)
+    order = []
+    teacher = logged_llm("teacher", [DIAG_STEP1, FIX_STEP1, "FINAL ANSWER: @mean_f[68.0]"], order)
+    worker = logged_llm("worker", ['FINAL ANSWER: @mean_f["68.0"]'], order)
+    _, s = run(tasks, traces, teacher, worker, "forward", str(tmp_path), log=lambda *_: None)
+    assert order == ["teacher", "teacher", "worker", "teacher"]  # still model-major
+    rep = rows_of(tmp_path / "replays.jsonl")[0]
+    assert rep["repair_kind"] == "code" and not rep["recovered"] and "quoted" in rep["format_problems_after"][0]
+    o = rows_of(tmp_path / "outcomes.jsonl")[0]
+    assert o["recovered"] and o["bucket"] == "final_answer" and o["final_source"] == "format_check_after_replay"
+    assert o["tokens"] == {"diagnosis": 15, "repair": 15, "replay": 15, "format_fix": 15, "total": 60}
+    assert o["llm_calls"]["total"] == 4
+    assert s["recovered_by_code_repair"] == 0 and s["recovered_by_final_answer_repair"] == 1
+    assert (tmp_path / "replays" / "trace_1_format.json").exists()
+
+
+def test_format_check_off_is_a_clean_ablation(task, tmp_path):
+    tasks, traces = one_task(task)
+    traces[1]["final_answer"] = "The mean is 20.0 F."
+    order = []
+    teacher = logged_llm("teacher", [DIAG_STEP1, FIX_STEP1], order)
+    worker = logged_llm("worker", ['FINAL ANSWER: @mean_f["68.0"]'], order)
+    _, s = run(tasks, traces, teacher, worker, "forward", str(tmp_path), log=lambda *_: None,
+               format_check=False)
+    assert order == ["teacher", "teacher", "worker"]  # diagnosis followed; no format fix
+    assert rows_of(tmp_path / "repairs.jsonl")[0]["route"] == "diagnosis"
+    assert not (tmp_path / "format_fixes.jsonl").exists()
+    assert s["recovered"] == 0 and s["format_check"] is False and s["repair_kinds"] == {"code": 1}
+
+
+def test_noop_and_whole_task_are_counted(task, tmp_path):
+    tasks, traces = one_task(task)
+    teacher = ScriptedLLM([DIAG_STEP1, NOOP_STEP1, FIX_STEP1])
+    _, s = run(tasks, traces, teacher, ScriptedLLM(["FINAL ANSWER: @mean_f[68.0]"]), "forward",
+               str(tmp_path), log=lambda *_: None)
+    o = rows_of(tmp_path / "outcomes.jsonl")[0]
+    # FIX_STEP1 prints the answer value and the worker answers with no more code.
+    assert o["repair_noop"] and o["whole_task"] and o["recovered"] and o["bucket"] == "code"
+    assert s["repair_noops"] == 1 and s["whole_task_repairs"] == 1 and s["whole_task_task_ids"] == [1]
+    tasks, traces = one_task(task)
+    _, s = run(tasks, traces, ScriptedLLM([DIAG_STEP1, NOOP_STEP1, NOOP_STEP1]), NoCalls(), "forward",
+               str(tmp_path / "b"), log=lambda *_: None)
+    assert s["noop_abstentions"] == 1 and s["abstention_rate"] == 1.0

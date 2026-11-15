@@ -11,13 +11,12 @@ import argparse
 import collections
 import json
 import os
-import re
 
+from agentreplay.checks import value_in_output
 from agentreplay.scoring import extract
 
 REPAIR_DIR = os.path.join("results", "repair", "qwen3-8b_20261106-0703")
 DIAGNOSERS = ("qwen3-14b_forward", "qwen3-14b_backward", "qwen3-8b_forward")
-NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 
 
 def read_rows(path):
@@ -32,23 +31,6 @@ def read_json(path):
 
 def lines(code):
     return len([x for x in (code or "").splitlines() if x.strip()])
-
-
-def _decimals(text):
-    return len(text.split(".")[1]) if "." in text else 0
-
-
-def value_in_output(value, output):
-    """True if an answer value appears in printed output, as text or as a number at its precision."""
-    value = value.strip().strip("\"'")
-    if value and value in output:
-        return True
-    try:
-        target = float(value)
-    except ValueError:
-        return False
-    places = _decimals(value)
-    return any(round(float(n), places) == round(target, places) for n in NUMBER_RE.findall(output))
 
 
 # ---- 1. agreement ------------------------------------------------------------------------------
