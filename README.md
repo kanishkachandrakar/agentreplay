@@ -13,6 +13,7 @@ step, repairs it, replays the run in a clean environment, and checks the answer.
 - [x] Worker agent, sandboxed executor, trace logger, official-rule scoring
 - [x] Pilot run and model freeze
 - [x] Baselines: restart, error-only repair
+- [x] Diagnoser (forward / backward prompt) → repair → replay, single attempt
 - [ ] LangGraph loop: diagnose (3-agent voting) → repair → replay → check
 - [ ] Evaluation and demo
 
@@ -20,9 +21,10 @@ step, repairs it, replays the run in a clean environment, and checks the answer.
 ```
 agentreplay/   data.py (DABench + splits), agent.py (worker + traces),
                executor.py (sandboxed steps), scoring.py (closed-form scoring),
-               replay.py (replay from a repaired step), baselines.py (restart, error-only)
-scripts/       run_pilot.py, run_baselines.py, show_trace.py, agreement.py
-notebooks/     pilot.ipynb, baselines.ipynb (Colab)
+               replay.py (replay from a repaired step), baselines.py (restart, error-only),
+               diagnose.py (find the faulty step, repair it)
+scripts/       run_pilot.py, run_baselines.py, run_repair.py, show_trace.py, agreement.py
+notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb (Colab)
 docs/          labeling_guide.md, label_sheet_template.csv
 tests/         unit tests, no GPU needed (python -m pytest tests -q)
 results/       run outputs (traces are git-ignored; summaries are committed)
@@ -43,6 +45,20 @@ running and the frozen `qwen3:8b` pulled:
 python -m scripts.run_baselines --method restart --attempts 5
 python -m scripts.run_baselines --method error_only --attempts 3 --traces_dir <folder with the pilot's trace_<id>.json files>
 ```
+
+## Run the diagnoser
+Open `notebooks/diagnose.ipynb` in Colab with a T4 GPU and run all cells. Locally, with Ollama
+running, `qwen3:14b` and the frozen `qwen3:8b` pulled:
+```
+python -m scripts.run_repair --traces_dir <folder with the pilot's trace_<id>.json files> --prompt forward
+python -m scripts.run_repair --traces_dir <...> --diagnose_only --prompt backward
+python -m scripts.run_repair --traces_dir <...> --diagnose_only --diagnoser_model qwen3:8b
+```
+The teacher (`--diagnoser_model`, default `qwen3:14b` with num_ctx 16384) names the faulty step
+(a step number, `FINAL` or `NONE`) and rewrites it; the frozen 8B worker replays from there at
+temperature 0. Output goes to `results/repair/<pilot run>/<diagnoser>_<prompt>/`:
+`diagnoses.jsonl`, `repairs.jsonl`, `replays.jsonl` (one row per task) and `summary.json`.
+`--diagnose_only` writes only the diagnoses, for voting. Re-running a command resumes it.
 
 ## Data
 DABench is downloaded at runtime from the InfiAgent repository (Apache-2.0) and is not
