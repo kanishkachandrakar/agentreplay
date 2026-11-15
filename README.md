@@ -23,7 +23,8 @@ agentreplay/   data.py (DABench + splits), agent.py (worker + traces),
                executor.py (sandboxed steps), scoring.py (closed-form scoring),
                replay.py (replay from a repaired step), baselines.py (restart, error-only),
                diagnose.py (find the faulty step, repair it)
-scripts/       run_pilot.py, run_baselines.py, run_repair.py, show_trace.py, agreement.py
+scripts/       run_pilot.py, run_baselines.py, run_repair.py, inspect_repair.py,
+               show_trace.py, agreement.py
 notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb (Colab)
 docs/          labeling_guide.md, label_sheet_template.csv
 tests/         unit tests, no GPU needed (python -m pytest tests -q)
