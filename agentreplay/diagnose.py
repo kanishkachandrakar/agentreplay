@@ -15,8 +15,12 @@ import json
 import re
 
 from .agent import CODE_RE, FINAL_RE, _strip_think
+from .checks import check_answer_format, is_noop
 from .replay import localize_paths
 from .scoring import extract
+
+# Bump on any change to a prompt below; every result row records it. History: docs/prompt_log.md.
+PROMPT_VERSION = "v2"
 
 CATEGORIES = ("comprehension", "data_handling", "method", "code_error", "format", "budget",
               "benchmark_issue")
@@ -85,6 +89,8 @@ RULES = """How to label:
   would plausibly have reached the right answer.
 - "FINAL": the steps printed the right values, but the final answer text is wrong (wrong format or
   key, wrong rounding or precision, a value copied wrongly, or prose instead of @name[value]).
+  If the printed outputs already contain the values the question asks for and only the final
+  answer line is malformed, label FINAL.
 - "NONE": there is no step to fix: every step was reasonable but the run ran out of steps
   (category budget), or the question is ambiguous or unanswerable as asked (category
   benchmark_issue).
@@ -97,6 +103,8 @@ Does not count: harmless exploration (head, info, printing columns); inefficienc
 error the agent fixed in a later step; a step that is right for its input but carries forward a
 wrong value from an earlier step (blame the earlier step). A step with no code block is almost
 never the answer.
+A data-loading or inspection step is the faulty step only if what it loaded or how it parsed the
+data is itself wrong and later steps depend on it.
 
 Categories:
 - comprehension: misread the question or ignored a constraint
@@ -228,7 +236,8 @@ def diagnose(task, trace, llm, prompt="forward"):
         raw = usage.chat(messages)
         result, why = parse_diagnosis(raw, n_steps)
     result = result or {"faulty_step": None, "category": None, "reason": None}
-    return {**result, "prompt": prompt, "model": llm.model, "raw": raw, "invalid": why, **usage.record()}
+    return {**result, "prompt": prompt, "prompt_version": PROMPT_VERSION, "model": llm.model,
+            "raw": raw, "invalid": why, **usage.record()}
 
 
 # ---- repair ------------------------------------------------------------------------------------
@@ -247,7 +256,13 @@ A reviewer found the faulty step:
 
 Write new code to replace step {k}. {namespace} Steps after step {k} are thrown away: the agent
 will continue from your step and see what it prints.
-- Fix the problem above, following the question and constraints exactly.
+- Fix only step {k}. Do not compute results that belong to later steps; the agent will do those.
+- Your code must change the computation the diagnosis says is wrong. Re-running the same code
+  with new comments or extra print() calls is not a fix.
+- Base every claim on the printed outputs above. If your fix depends on something they do not
+  show (a column name, a data type, how values are written), check it and print it at the start
+  of your code, and write the fix so it works with what the check finds.
+- Follow the question and constraints exactly.
 - print() every value you compute, with a short label.
 - Do not write the final answer; the agent will do that.
 
@@ -267,12 +282,19 @@ A reviewer found that the steps printed the right values but the final answer is
 
 Write the corrected final answer in exactly the required format: {format}
 Use only values printed in the steps above, rounded as the constraints ask. Do not invent values.
+Write every @name from the format exactly once, with its value inside square brackets and no
+quotes around the value.
 
 Reply with one line: FINAL ANSWER: followed by the answer."""
 
 RETRY_CODE = "Your reply had no ```python code block. Reply with ONE ```python code block only."
+RETRY_NOOP = ("Your code computes the same thing as the original step {k}: only comments or print() "
+              "calls differ. Change the computation the diagnosis says is wrong. Reply with ONE "
+              "```python code block only.")
 RETRY_FINAL = ("Your reply had no answer in the @name[value] format. Reply with one line: "
                "FINAL ANSWER: followed by the answer in the format {format}")
+RETRY_FINAL_FORMAT = ("Your answer does not follow the required format: {problems}. Reply with one "
+                      "line: FINAL ANSWER: followed by the answer in the format {format}")
 
 
 def repair_messages(task, trace, diagnosis):
@@ -301,42 +323,78 @@ def extract_answer(text):
     return " ".join(f"@{k}[{v}]" for k, v in pairs.items()) or None
 
 
-def repair(task, trace, diagnosis, llm):
+def _judge_code(raw, original, task, k):
+    """(code, problem, retry message): problem is None, "missing" or "noop"."""
+    code = extract_code(raw)
+    if code is None:
+        return None, "missing", RETRY_CODE
+    # The teacher copies CSV paths from the trace, which may be from another machine.
+    code = localize_paths(code, task)
+    if is_noop(localize_paths(original, task), code):
+        return code, "noop", RETRY_NOOP.format(k=k)
+    return code, None, None
+
+
+def _judge_final(raw, task, check_format):
+    """(answer, problem, retry message): problem is None, "missing" or "format"."""
+    answer = extract_answer(raw)
+    if answer is None:
+        return None, "missing", RETRY_FINAL.format(format=task["format"])
+    problems = check_answer_format(answer, task["format"]) if check_format else []
+    if problems:
+        return answer, "format", RETRY_FINAL_FORMAT.format(problems="; ".join(problems), format=task["format"])
+    return answer, None, None
+
+
+def repair(task, trace, diagnosis, llm, check_format=True):
     """Turn a diagnosis into a repair that replay() accepts.
 
     Returns one of
       {"kind": "code", "step": k, "repaired_code": ...}
-      {"kind": "final_answer", "repaired_answer": ...}
+      {"kind": "final_answer", "repaired_answer": ..., "format_ok": bool}
       {"kind": "abstain", "abstain": why}
-    plus the teacher's raw reply and token counts. Pass replay_kwargs(fix) to replay().
-    Retries once if the reply has no code block / no @name[value] answer, then abstains.
+    plus the teacher's raw reply, token counts and repair_noop. Pass replay_kwargs(fix) to replay().
+
+    One retry, with feedback, if the reply has no code block / no @name[value] answer, if the
+    code is a no-op (only comments or print() calls differ from step k), or if the answer fails
+    the format check (check_format=False turns that check off). After the retry, no code or a
+    second no-op abstains; an answer that still fails the format check is kept (format_ok False).
     """
     k = diagnosis.get("faulty_step")
     usage = _Usage(llm)
+    base = {"prompt_version": PROMPT_VERSION, "repair_noop": False, "raw": None}
     if k is None or k == "NONE":
         why = "no usable diagnosis" if k is None else f"diagnosis is NONE ({diagnosis.get('category')})"
-        return {"kind": "abstain", "abstain": why, "raw": None, **usage.record()}
+        return {"kind": "abstain", "abstain": why, **base, **usage.record()}
     if k != "FINAL" and not (isinstance(k, int) and 0 <= k < len(trace["steps"])):
-        return {"kind": "abstain", "abstain": f"step {k!r} is not in the trace", "raw": None, **usage.record()}
+        return {"kind": "abstain", "abstain": f"step {k!r} is not in the trace", **base, **usage.record()}
+
+    if k == "FINAL":
+        def judge(raw):
+            return _judge_final(raw, task, check_format)
+    else:
+        def judge(raw):
+            return _judge_code(raw, trace["steps"][k]["code"], task, k)
 
     messages = repair_messages(task, trace, diagnosis)
-    parse = extract_answer if k == "FINAL" else extract_code
-    retry = RETRY_FINAL.format(format=task["format"]) if k == "FINAL" else RETRY_CODE
     raw = usage.chat(messages)
-    value = parse(raw)
-    if value is None:
+    value, problem, retry = judge(raw)
+    seen = {problem}
+    if problem:
         messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": retry}]
         raw = usage.chat(messages)
-        value = parse(raw)
+        value, problem, _ = judge(raw)
+        seen.add(problem)
 
-    if value is None:
+    if problem == "noop":
+        out = {"kind": "abstain", "abstain": "repair only changed comments or print() calls (no-op)"}
+    elif value is None:
         out = {"kind": "abstain", "abstain": "teacher gave no usable repair"}
     elif k == "FINAL":
-        out = {"kind": "final_answer", "repaired_answer": value}
+        out = {"kind": "final_answer", "repaired_answer": value, "format_ok": problem != "format"}
     else:
-        # The teacher copies CSV paths from the trace, which may be from another machine.
-        out = {"kind": "code", "step": k, "repaired_code": localize_paths(value, task)}
-    return {**out, "raw": raw, **usage.record()}
+        out = {"kind": "code", "step": k, "repaired_code": value}
+    return {**out, **base, "raw": raw, "repair_noop": "noop" in seen, **usage.record()}
 
 
 def replay_kwargs(fix):

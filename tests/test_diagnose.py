@@ -334,3 +334,64 @@ def test_runner_retries_harness_errors(task, tmp_path):
 
 def test_summarize_with_no_rows():
     assert summarize([])["n_tasks"] == 0
+
+
+# ---- v2: prompt rules, version, no-op guard, FINAL format retry --------------------------------
+
+def test_v2_rules_and_version_are_recorded(task):
+    from agentreplay.diagnose import PROMPT_VERSION
+    trace = failed_trace(task)
+    for p in ("forward", "backward"):
+        text = diagnosis_messages(task, trace, p)[1]["content"]
+        assert "only the final\n  answer line is malformed, label FINAL" in text
+        assert "A data-loading or inspection step is the faulty step only if" in text
+    d = diagnose(task, trace, ScriptedLLM([DIAG_STEP1]))
+    fix = repair(task, trace, d, ScriptedLLM([FIX_STEP1]))
+    assert d["prompt_version"] == fix["prompt_version"] == PROMPT_VERSION == "v2"
+
+
+def test_repair_prompt_asks_for_a_minimal_grounded_change(task):
+    llm = ScriptedLLM([FIX_STEP1])
+    repair(task, failed_trace(task), {"faulty_step": 1, "category": "method", "reason": "r"}, llm)
+    prompt = llm.prompts[0][1]["content"]
+    assert "Fix only step 1" in prompt and "must change the computation" in prompt
+    assert "check it and print it at the start" in prompt
+
+
+NOOP_STEP1 = code("# compute the mean again\nm = df.temp_c.mean()   # same thing\n\nprint('mean is', m)\nprint(df.shape)")
+
+
+def test_noop_repair_is_retried_with_feedback(task):
+    llm = ScriptedLLM([NOOP_STEP1, FIX_STEP1])
+    fix = repair(task, failed_trace(task), {"faulty_step": 1, "category": "method", "reason": "r"}, llm)
+    assert fix["kind"] == "code" and "9 / 5 + 32" in fix["repaired_code"]
+    assert fix["repair_noop"] is True and fix["llm_calls"] == 2
+    assert "computes the same thing as the original step 1" in llm.prompts[1][-1]["content"]
+
+
+def test_second_noop_abstains(task):
+    llm = ScriptedLLM([NOOP_STEP1, NOOP_STEP1])
+    fix = repair(task, failed_trace(task), {"faulty_step": 1, "category": "method", "reason": "r"}, llm)
+    assert fix["kind"] == "abstain" and "no-op" in fix["abstain"] and fix["repair_noop"] is True
+    assert replay_kwargs(fix) == {}
+
+
+def test_no_code_then_noop_abstains(task):
+    llm = ScriptedLLM(["no code here", NOOP_STEP1])
+    fix = repair(task, failed_trace(task), {"faulty_step": 1, "category": "method", "reason": "r"}, llm)
+    assert fix["kind"] == "abstain" and fix["repair_noop"] is True
+
+
+def test_final_repair_retries_a_badly_formatted_answer(task):
+    trace = failed_trace(task)
+    d = {"faulty_step": "FINAL", "category": "format", "reason": "r"}
+    llm = ScriptedLLM(['FINAL ANSWER: @mean_f["68.0"]', "FINAL ANSWER: @mean_f[68.0]"])
+    fix = repair(task, trace, d, llm)
+    assert fix["repaired_answer"] == "@mean_f[68.0]" and fix["format_ok"] and fix["llm_calls"] == 2
+    assert "quoted value" in llm.prompts[1][-1]["content"]
+    # Still bad after the retry: kept, but marked.
+    fix = repair(task, trace, d, ScriptedLLM(['FINAL ANSWER: @mean_f["68.0"]'] * 2))
+    assert fix["kind"] == "final_answer" and fix["format_ok"] is False
+    # With the format check off, a quoted answer is accepted at once (ablation).
+    fix = repair(task, trace, d, ScriptedLLM(['FINAL ANSWER: @mean_f["68.0"]']), check_format=False)
+    assert fix["format_ok"] and fix["llm_calls"] == 1
