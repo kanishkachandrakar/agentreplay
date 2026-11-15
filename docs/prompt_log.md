@@ -60,3 +60,46 @@ by KC; `scripts/localization.py`):
 - **Quoted values in task 759's answer** (`@@median_tmax["58.64"]`): the scorer cannot read a
   quoted number, so an answer in this form is wrong whatever its values. Nothing in the
   pipeline catches this yet.
+
+## v2 (2026-11-15)
+
+**Prompts:** `PROMPT_VERSION = "v2"` in `agentreplay/diagnose.py`, recorded in every row. Runs
+write to `*_v2` folders; v1 results stay where they are.
+
+**What changed:**
+- Diagnosis (forward and backward), two new rules: "If the printed outputs already contain the
+  values the question asks for and only the final answer line is malformed, label FINAL." and
+  "A data-loading or inspection step is the faulty step only if what it loaded or how it parsed
+  the data is itself wrong and later steps depend on it."
+- Code repair: fix only step k and don't compute later steps' results; change the computation
+  the diagnosis names; base claims on printed outputs, and check-and-print anything the trace
+  doesn't show before relying on it.
+- FINAL repair: every @name once, value in square brackets, no quotes.
+- Deterministic checks (`agentreplay/checks.py`, no LLM, no gold):
+  - **No-op guard:** a repair equal to the original step once comments, blank lines and print()
+    calls are removed is retried once with feedback, then abstains (`repair_noop`).
+  - **Whole-task flag** (analysis only): the repaired step printed every answer value and the
+    worker answered without more code.
+  - **Answer-format check:** names from the task's format string, each once, bracketed,
+    unquoted (a doubled @ is fine). A failed run whose answer fails it gets the FINAL repair
+    instead of the diagnosed step; a code repair whose replayed answer fails it gets one FINAL
+    repair after replay. Both count in the FINAL/format bucket. `--no_format_check` is the
+    ablation.
+
+**Why:** v1's findings: format-only failures diagnosed as code steps (4 of 14B forward's 7
+misses), step 0 over-diagnosed, a near-no-op repair (759), a whole-task repair (254), and 759's
+replayed answer quoted (its values were right; only the quotes failed).
+
+**Expected effect of the format check** (run offline on the v1 traces, no model calls):
+- Before repair it fires on 7 of the 19 failed runs: 447, 214, 451 and 254 (all labeled FINAL
+  in the dev key), 643 (v1's FINAL recovery), and 28 and 760, whose key labels are code steps
+  (6 and 0). Those two now get an answer-line fix instead of a code repair; 28 was a v1 code
+  recovery, so v2 may lose it.
+- After replay it would have fired on 759 (quoted values) among the tasks it doesn't already
+  route before repair.
+- Known cost: quoted values always fail, but tasks 550 and 760 have quoted gold answers, so the
+  check can turn a right quoted answer on those into a wrong unquoted one.
+
+**Dev results:** pending (run `notebooks/diagnose.ipynb`). To fill in: recovery split by code
+and FINAL source, abstentions, no-ops, whole-task repairs, tokens per task, and
+`scripts/localization.py` against the dev key for all three v2 diagnosers.

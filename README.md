@@ -53,7 +53,8 @@ How we address the TA's proposal feedback: [docs/ta_feedback.md](docs/ta_feedbac
 agentreplay/   data.py (DABench + splits), agent.py (worker + traces),
                executor.py (sandboxed steps), scoring.py (closed-form scoring),
                replay.py (replay from a repaired step), baselines.py (restart, error-only),
-               diagnose.py (find the faulty step, repair it)
+               diagnose.py (find the faulty step, repair it),
+               checks.py (no-op, whole-task and answer-format checks)
 scripts/       run_pilot.py, run_baselines.py, run_repair.py, inspect_repair.py,
                show_trace.py, agreement.py, localization.py
 notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb (Colab)
@@ -89,9 +90,14 @@ python -m scripts.run_repair --traces_dir <...> --diagnose_only --diagnoser_mode
 ```
 The teacher (`--diagnoser_model`, default `qwen3:14b` with num_ctx 16384) names the faulty step
 (a step number, `FINAL` or `NONE`) and rewrites it; the frozen 8B worker replays from there at
-temperature 0. Output goes to `results/repair/<pilot run>/<diagnoser>_<prompt>/`:
-`diagnoses.jsonl`, `repairs.jsonl`, `replays.jsonl` (one row per task) and `summary.json`.
-`--diagnose_only` writes only the diagnoses, for voting. Re-running a command resumes it.
+temperature 0. A deterministic check (no LLM, no gold) sends answers that break the task's
+`@name[value]` format to an answer-line fix, before repair and again after replay.
+Output goes to `results/repair/<pilot run>/<diagnoser>_<prompt>_<prompt version>/`:
+`diagnoses.jsonl`, `repairs.jsonl`, `replays.jsonl`, `format_fixes.jsonl`, `outcomes.jsonl`
+(one final row per task) and `summary.json`. v1 results are in the folders without a version
+suffix. `--diagnose_only` writes only the diagnoses, for voting; `--no_format_check` turns the
+format check off (ablation). Re-running a command resumes it. Prompt versions and their dev
+results: [docs/prompt_log.md](docs/prompt_log.md).
 
 ## Data
 DABench is downloaded at runtime from the InfiAgent repository (Apache-2.0) and is not
