@@ -1,0 +1,18 @@
+{
+  "n_tasks": 19,
+  "faulty_step_kinds": {
+    "step": 18,
+    "FINAL": 1
+  },
+  "categories": {
+    "data_handling": 12,
+    "code_error": 2,
+    "method": 3,
+    "format": 1,
+    "comprehension": 1
+  },
+  "abstention_rate": 0.0,
+  "retried": 0,
+  "context_overflows": 0,
+  "mean_tokens": 2065.421
+}

@@ -1,0 +1,51 @@
+{
+  "n_tasks": 19,
+  "recovered": 5,
+  "recovery": 0.263,
+  "recovered_by_code_repair": 4,
+  "recovered_by_final_answer_repair": 1,
+  "recovery_code_repairs_only": 0.211,
+  "abstention_rate": 0.0,
+  "repair_kinds": {
+    "code": 18,
+    "final_answer": 1
+  },
+  "mean_tokens": {
+    "diagnosis": 2065.421,
+    "repair": 1850.474,
+    "replay": 3616.579,
+    "total": 7532.474
+  },
+  "mean_llm_calls": 4.684,
+  "context_overflows": 0,
+  "tasks_with_prefix_mismatches": 0,
+  "by_category": {
+    "code_error": {
+      "n": 2,
+      "recovered": 0
+    },
+    "comprehension": {
+      "n": 1,
+      "recovered": 1
+    },
+    "data_handling": {
+      "n": 12,
+      "recovered": 2
+    },
+    "format": {
+      "n": 1,
+      "recovered": 1
+    },
+    "method": {
+      "n": 3,
+      "recovered": 1
+    }
+  },
+  "recovered_task_ids": [
+    28,
+    252,
+    575,
+    643,
+    649
+  ]
+}
