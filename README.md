@@ -55,7 +55,7 @@ agentreplay/   data.py (DABench + splits), agent.py (worker + traces),
                replay.py (replay from a repaired step), baselines.py (restart, error-only),
                diagnose.py (find the faulty step, repair it)
 scripts/       run_pilot.py, run_baselines.py, run_repair.py, inspect_repair.py,
-               show_trace.py, agreement.py
+               show_trace.py, agreement.py, localization.py
 notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb (Colab)
 docs/          labeling_guide.md, label_sheet_template.csv, ta_feedback.md,
                prompt_log.md (prompt versions and dev results)
