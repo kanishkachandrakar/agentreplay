@@ -28,7 +28,8 @@ agentreplay/   data.py (DABench + splits), agent.py (worker + traces),
 scripts/       run_pilot.py, run_baselines.py, run_repair.py, inspect_repair.py,
                show_trace.py, agreement.py
 notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb (Colab)
-docs/          labeling_guide.md, label_sheet_template.csv, ta_feedback.md
+docs/          labeling_guide.md, label_sheet_template.csv, ta_feedback.md,
+               prompt_log.md (prompt versions and dev results)
 tests/         unit tests, no GPU needed (python -m pytest tests -q)
 results/       run outputs (traces are git-ignored; summaries are committed)
 CHANGES.md     deviations from the proposal, with reasons
