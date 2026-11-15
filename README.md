@@ -17,6 +17,8 @@ step, repairs it, replays the run in a clean environment, and checks the answer.
 - [ ] LangGraph loop: diagnose (3-agent voting) → repair → replay → check
 - [ ] Evaluation and demo
 
+How we address the TA's proposal feedback: [docs/ta_feedback.md](docs/ta_feedback.md).
+
 ## Layout
 ```
 agentreplay/   data.py (DABench + splits), agent.py (worker + traces),
@@ -26,7 +28,7 @@ agentreplay/   data.py (DABench + splits), agent.py (worker + traces),
 scripts/       run_pilot.py, run_baselines.py, run_repair.py, inspect_repair.py,
                show_trace.py, agreement.py
 notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb (Colab)
-docs/          labeling_guide.md, label_sheet_template.csv
+docs/          labeling_guide.md, label_sheet_template.csv, ta_feedback.md
 tests/         unit tests, no GPU needed (python -m pytest tests -q)
 results/       run outputs (traces are git-ignored; summaries are committed)
 CHANGES.md     deviations from the proposal, with reasons
