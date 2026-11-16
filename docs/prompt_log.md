@@ -219,6 +219,9 @@ of 4).
   population std at step 2, and after the step-0 repair the worker happened to use pandas'
   sample `.std()`.
 
+**Error-analysis flags:** 649 recovered incidentally (worker switched to sample std after an
+unrelated step-0 fix); 590 target column is constant.
+
 **Freeze decision** (rule in `CHANGES.md`): v3 has the highest single-attempt recovery (9/19 vs
 7/19 for v2 and 5/19 for v1), so v3 is the version to freeze. The tie-breakers were not needed;
 majority localization is 8/14 for both v2 and v3.
