@@ -144,3 +144,30 @@ Against the dev key (14 tasks):
   step-0 repair the worker happened to use pandas' sample `.std()`, which matches the gold.
 - 590's repaired step dropped the original's `datetime` import and raised a `NameError`, which
   the worker fixed in the next step.
+
+## v3 (2026-11-15, last tuning round before the Nov 20 freeze)
+
+**Prompts:** `PROMPT_VERSION = "v3"`; runs write to `*_v3` folders. Diagnosis prompts and the
+code repair prompt are unchanged from v2.
+
+**What changed:**
+- **Routing before repair** (`checks.format_only_failure`, deterministic, no gold): a malformed
+  answer goes to the FINAL repair only if it holds a value for every @name in the task's format
+  and every value appears in the run's printed outputs. Otherwise the diagnosed step is
+  repaired, and the format check still runs after replay.
+- **FINAL repair prompt:** copy each value exactly as printed (same spacing and punctuation;
+  round only if the constraints ask for fewer decimals), never wrap a value in quotation marks,
+  and write a list of strings as items separated by a comma and a space.
+
+**Why:** v2 sent 28 and 760 to the FINAL repair although their answers held values that were
+never computed or printed, and lost both; 451 failed on the spacing inside a dict and 254 on
+quotes around the countries.
+
+**Expected routing** (run offline on the pilot traces, no model calls): the format-only rule
+sends 447, 214, 451, 254 and 643 to the FINAL repair and 28 and 760 to their diagnosed steps.
+That matches the dev key on all six labeled tasks. 760 goes to code because the count it gives
+(0) was never printed, not because of its placeholder: `station` is printed as a column name.
+
+**Dev results:** pending (run `notebooks/diagnose.ipynb`). To fill in: code and format
+recoveries separately, the code recoveries checked by hand for artifacts, abstentions, no-ops,
+whole-task repairs, tokens per task, and `scripts/localization.py` for all three v3 diagnosers.
