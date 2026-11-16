@@ -3,6 +3,8 @@
 - is_noop:             a repaired step that only changes comments, blank lines or print() calls.
 - whole_task:          a repaired step that already printed the whole answer (analysis only).
 - check_answer_format: an answer that the scorer cannot read as the task's @name[value] list.
+- format_only_failure: a malformed answer whose values were all printed, so only the answer
+                       line needs fixing (routes a run to the FINAL repair before any code repair).
 """
 import ast
 import re
@@ -126,3 +128,47 @@ def check_answer_format(answer, fmt):
         if len(value) >= 2 and value[0] in QUOTES and value[-1] in QUOTES:
             problems.append(f"@{name} has a quoted value ({value[:40]}); write it without quotes")
     return problems
+
+
+# ---- routing: is a malformed answer only a format problem? -------------------------------------
+
+QUOTED_RE = re.compile(r"'([^']*)'|\"([^\"]*)\"")
+DICT_KEY_RE = re.compile(r"""(['"])[^'"]*\1\s*:""")
+
+
+def answer_values(answer, fmt):
+    """The values written in a possibly malformed answer, as strings, in order (not deduplicated).
+
+    Lenient on purpose: it reads values whatever the brackets, so `@a0.42`, `@111[111]`,
+    `{'x': 1, 'y': 2}` and `['Kuwait', 'Saudi Arabia']` all give their values. Template names,
+    other @names and dict keys are not values.
+    """
+    text = answer or ""
+    for name in sorted(answer_names(fmt), key=len, reverse=True):
+        text = re.sub(rf"@+{name}", " ", text)
+    text = re.sub(r"@+[A-Za-z_]\w*", " ", text)  # other @names (a numeric "@111" stays a value)
+    text = DICT_KEY_RE.sub(" ", text)
+    values = [a or b for a, b in QUOTED_RE.findall(text)]
+    text = QUOTED_RE.sub(" ", text)
+    values += NUMBER_RE.findall(text)
+    for inside in re.findall(r"\[([^\]]*)\]", NUMBER_RE.sub(" ", text)):
+        values += [w.strip() for w in inside.split(",") if w.strip() and re.search(r"[A-Za-z]", w)]
+    return values
+
+
+def format_only_failure(answer, fmt, printed):
+    """True if `answer` fails the format check but holds a value for every @name in the format,
+    each of which appears in `printed` (the run's printed outputs).
+
+    Then only the answer line is wrong and the FINAL repair can rebuild it from printed values.
+    Otherwise (fewer values than names, or a value never printed, e.g. a copied placeholder) the
+    run follows its diagnosis. No gold is used.
+    """
+    if answer is None or not check_answer_format(answer, fmt):
+        return False
+    values = answer_values(answer, fmt)
+    return len(values) >= len(answer_names(fmt)) and all(value_in_output(v, printed) for v in values)
+
+
+def printed_outputs(trace):
+    return "\n".join(s.get("output") or "" for s in trace["steps"])

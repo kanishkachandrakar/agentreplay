@@ -140,3 +140,46 @@ def test_value_run_into_the_name_is_not_a_longer_template_name():
 @pytest.mark.parametrize("answer", [None, ""])
 def test_no_answer_lists_every_name(answer):
     assert check_answer_format(answer, SIMPLE) == ["@mean_volume is missing", "@std_volume is missing"]
+
+
+# ---- routing: format-only failure or not --------------------------------------------------------
+
+from agentreplay.checks import answer_values, format_only_failure  # noqa: E402
+
+MEANS = "@mean_age[mean_age]\n@mean_sex[mean_sex]\n@mean_bmi[mean_bmi]\n@mean_children[mean_children]"
+PRINTED = "age 0.461\nsex 0.505\nbmi 0.3956\nchildren 0.219\nnumber of outliers: 111\nKuwait\nSaudi Arabia"
+
+
+def test_values_read_from_malformed_answers():
+    assert answer_values("@111[111]", "@number_of_outliers[n]") == ["111", "111"]
+    assert answer_values("@neg_corr-0.10@neu_corr0.42", "@neg_corr[a] @neu_corr[b]") == ["-0.10", "0.42"]
+    assert answer_values("{'age': 0.461, 'bmi': 0.3956}", MEANS) == ["0.461", "0.3956"]  # keys aren't values
+    assert answer_values("@c['Kuwait', 'Saudi Arabia']", "@c[list]") == ["Kuwait", "Saudi Arabia"]
+    assert answer_values("@c[Kuwait, Saudi Arabia", "@c[list]") == []  # no closing bracket, no quotes
+    assert answer_values('@name["station_name"] @count[0]', '@name["station_name"] @count[n]') == ["station_name", "0"]
+
+
+def test_route_28_like_missing_values_goes_to_code():
+    # Every value written was printed, but two of the four names have no value at all.
+    answer = "{'age': 0.461, 'bmi': 0.3956}"
+    assert check_answer_format(answer, MEANS) and not format_only_failure(answer, MEANS, PRINTED)
+
+
+def test_route_447_like_printed_value_goes_to_final():
+    fmt = "@number_of_outliers[number_of_outliers]"
+    assert format_only_failure("@111[111]", fmt, PRINTED)
+    assert format_only_failure("@c['Kuwait', 'Saudi Arabia']", "@c[list_of_strings]", PRINTED)
+    assert format_only_failure("{'age': 0.461, 'sex': 0.505, 'bmi': 0.3956, 'children': 0.219}", MEANS, PRINTED)
+
+
+def test_route_760_like_placeholder_not_printed_goes_to_code():
+    fmt = '@most_missing_station_name["station_name"]\n@most_missing_station_count[num_missing_obs]'
+    answer = '@most_missing_station_name["station_name"] @most_missing_station_count[0]'
+    assert check_answer_format(answer, fmt)
+    assert not format_only_failure(answer, fmt, "Columns: ['station', 'datetime']\nmissing: 0")
+
+
+def test_route_needs_a_format_failure_and_an_answer():
+    assert not format_only_failure("@number_of_outliers[111]", "@number_of_outliers[n]", PRINTED)  # well formed
+    assert not format_only_failure(None, "@number_of_outliers[n]", PRINTED)
+    assert not format_only_failure("@111[112]", "@number_of_outliers[n]", PRINTED)  # 112 never printed
