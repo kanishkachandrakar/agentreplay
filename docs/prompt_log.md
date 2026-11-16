@@ -168,6 +168,57 @@ sends 447, 214, 451, 254 and 643 to the FINAL repair and 28 and 760 to their dia
 That matches the dev key on all six labeled tasks. 760 goes to code because the count it gives
 (0) was never printed, not because of its placeholder: `station` is printed as a column name.
 
-**Dev results:** pending (run `notebooks/diagnose.ipynb`). To fill in: code and format
-recoveries separately, the code recoveries checked by hand for artifacts, abstentions, no-ops,
-whole-task repairs, tokens per task, and `scripts/localization.py` for all three v3 diagnosers.
+**Dev results (2026-11-15, Colab T4, Ollama 0.40.16; `results/repair/qwen3-8b_20261106-0703/*_v3/`):**
+All rows have prompt_version v3, teacher ID bdbd181c33f2, worker ID 500a1f067a9f, and no harness
+errors. The summaries match values recomputed from the rows.
+
+| 14B forward | v1 | v2 | v3 |
+|---|---|---|---|
+| Recovered (single attempt) | 5/19 | 7/19 | **9/19** |
+| Code-repair recoveries (scorer) | 4: 28, 252, 575, 649 | 4: 575, 590, 649, 656 | 4: 575, 590, 649, 656 |
+| ... caused by the repair | 2: 28, 575 | 3: 575, 590, 656 | 3: 575, 590, 656 |
+| Format (FINAL) recoveries | 1: 643 | 3: 214, 447, 643 | **5: 214, 254, 447, 451, 643** |
+| Routed by the format check / by the diagnosis | – / 19 | 7 / 12 | 5 / 14 |
+| Format fixes after replay | n/a | 0 | 1 (760, not recovered) |
+| Abstentions | 0 | 1 (759) | 1 (759) |
+| No-op repairs caught | n/a | 2 (419, 759) | 2 (419, 759) |
+| Whole-task repairs | 254 (by inspection) | 0 | 0 |
+| Tokens per task | 7.5k | 7.2k | 7.6k (diagnosis 2.1k, repair 2.1k, replay 3.3k, format fix 0.1k) |
+| LLM calls per task | 4.68 | 4.26 | 4.47 |
+
+**Localization:** the diagnosis prompts did not change, and at temperature 0 all three v3
+diagnosers return the same diagnoses as v2 on all 19 tasks, so the dev-key scores are v2's: 14B
+forward 8/14, 14B backward 10/14, 8B forward 6/14, majority 8/14 (FINAL labels found 1, 3, 0, 1
+of 4).
+
+| Task | v2 route → result | v3 route → result |
+|---|---|---|
+| 28 | format check → FINAL, wrong | diagnosis (step 1) → code, wrong |
+| 254 | format check → FINAL, wrong (quoted) | format check → FINAL, **right** (`@outlier_countries[Kuwait, Saudi Arabia]`) |
+| 451 | format check → FINAL, wrong (`'DATE TIME':0`) | format check → FINAL, **right** (`'DATE TIME': 0`) |
+| 760 | format check → FINAL, wrong (`station`) | diagnosis (step 2) → code, then format fix after replay, wrong |
+| other 15 | same repair and same answer in v2 and v3 | |
+
+**Findings:**
+- **All of v3's gain is in format fixes.** 254 and 451 now recover because the FINAL prompt
+  copies values as printed and drops quotes. These are the tasks the change was written for, so
+  the dev gain overstates what to expect on held-out.
+- **Routing now matches the dev key on all six labeled tasks with malformed answers, but neither rerouted
+  task recovered.** 28: the repaired step 1 only added a dtype print (the diagnosis said `region`
+  was normalized; it wasn't). The worker then hit a `TypeError` on `region`, answered
+  `@mean_region[southeast]` and `@mean_charges[0.461]` (mean_age's value; charges was never
+  printed). 760: the repaired step 2 showed that no station has a missing `obs_value`; the worker
+  answered `["None"]`, and the format fix after replay removed the quotes. The answer was still
+  wrong.
+- **Code repairs are unchanged:** on the 12 tasks routed by diagnosis in both versions, the v3
+  repairs and replayed answers are identical to v2's.
+- **Artifact check (`scripts/inspect_repair.py --version v3 --task 575 590 649 656`):** the same
+  repairs and worker steps as v2. 575 (`pearsonr` → `nan`; the worker drops NaN rows, r 0.91),
+  590 (correct column names; the target is constant, so 4) and 656 (finds `X`; z-scores, mean,
+  std) are genuine computations. 649 is incidental: the original run's real mistake was a
+  population std at step 2, and after the step-0 repair the worker happened to use pandas'
+  sample `.std()`.
+
+**Freeze decision** (rule in `CHANGES.md`): v3 has the highest single-attempt recovery (9/19 vs
+7/19 for v2 and 5/19 for v1), so v3 is the version to freeze. The tie-breakers were not needed;
+majority localization is 8/14 for both v2 and v3.
