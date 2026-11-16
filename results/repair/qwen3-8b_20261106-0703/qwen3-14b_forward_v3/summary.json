@@ -1,0 +1,69 @@
+{
+  "n_tasks": 19,
+  "recovered": 9,
+  "recovery": 0.474,
+  "recovered_by_code_repair": 4,
+  "recovered_by_final_answer_repair": 5,
+  "recovery_code_repairs_only": 0.211,
+  "final_answer_sources": {
+    "format_check_after_replay": {
+      "n": 1,
+      "recovered": 0
+    },
+    "format_check_before_repair": {
+      "n": 5,
+      "recovered": 5
+    }
+  },
+  "abstention_rate": 0.053,
+  "repair_kinds": {
+    "abstain": 1,
+    "final_answer": 6,
+    "code": 12
+  },
+  "repair_noops": 2,
+  "noop_abstentions": 1,
+  "whole_task_repairs": 0,
+  "whole_task_task_ids": [],
+  "mean_tokens": {
+    "diagnosis": 2123.0,
+    "repair": 2103.842,
+    "replay": 3280.895,
+    "format_fix": 78.105,
+    "total": 7585.842
+  },
+  "mean_llm_calls": 4.474,
+  "context_overflows": 0,
+  "tasks_with_prefix_mismatches": 0,
+  "by_category": {
+    "code_error": {
+      "n": 1,
+      "recovered": 0
+    },
+    "data_handling": {
+      "n": 13,
+      "recovered": 4
+    },
+    "format": {
+      "n": 2,
+      "recovered": 2
+    },
+    "method": {
+      "n": 3,
+      "recovered": 3
+    }
+  },
+  "recovered_task_ids": [
+    214,
+    254,
+    447,
+    451,
+    575,
+    590,
+    643,
+    649,
+    656
+  ],
+  "prompt_version": "v3",
+  "format_check": true
+}
