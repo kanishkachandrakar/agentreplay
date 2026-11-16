@@ -172,3 +172,25 @@ def format_only_failure(answer, fmt, printed):
 
 def printed_outputs(trace):
     return "\n".join(s.get("output") or "" for s in trace["steps"])
+
+
+def format_route(task, trace, final_answer):
+    """The format check's routing decision for one answer, deterministic, no LLM, no gold.
+
+    Returns {"route", "reason", "problems"}:
+      route "format_check": the answer is malformed but every value in it was printed
+        (a format-only failure); the FINAL (answer-line) repair can fix it.
+      route "diagnosis": anything else; reason says which case:
+        "no_answer" (None, e.g. the run hit the step limit), "well_formed" (passes the check),
+        or "not_format_only" (malformed, but a value is missing or was never printed).
+    `trace` supplies the printed outputs (its "steps"); `final_answer` is checked, not
+    trace["final_answer"], so the same trace can be checked against any answer.
+    """
+    if final_answer is None:
+        return {"route": "diagnosis", "reason": "no_answer", "problems": []}
+    problems = check_answer_format(final_answer, task["format"])
+    if not problems:
+        return {"route": "diagnosis", "reason": "well_formed", "problems": []}
+    if format_only_failure(final_answer, task["format"], printed_outputs(trace)):
+        return {"route": "format_check", "reason": "format_only", "problems": problems}
+    return {"route": "diagnosis", "reason": "not_format_only", "problems": problems}

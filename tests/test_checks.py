@@ -183,3 +183,29 @@ def test_route_needs_a_format_failure_and_an_answer():
     assert not format_only_failure("@number_of_outliers[111]", "@number_of_outliers[n]", PRINTED)  # well formed
     assert not format_only_failure(None, "@number_of_outliers[n]", PRINTED)
     assert not format_only_failure("@111[112]", "@number_of_outliers[n]", PRINTED)  # 112 never printed
+
+
+# ---- format_route: the routing decision on any answer -------------------------------------------
+
+from agentreplay.checks import format_route  # noqa: E402
+
+ROUTE_TASK = {"format": "@number_of_outliers[number_of_outliers]"}
+ROUTE_TRACE = {"steps": [{"step": 0, "output": "number of outliers: 111"}, {"step": 1, "output": None}],
+               "final_answer": "@number_of_outliers[5]"}
+
+
+@pytest.mark.parametrize("answer, route, reason", [
+    ("@111[111]", "format_check", "format_only"),            # 447-like: printed value, broken line
+    ("@111[112]", "diagnosis", "not_format_only"),           # 112 was never printed
+    ("@number_of_outliers[111]", "diagnosis", "well_formed"),
+    (None, "diagnosis", "no_answer"),
+])
+def test_format_route_cases(answer, route, reason):
+    d = format_route(ROUTE_TASK, ROUTE_TRACE, answer)
+    assert (d["route"], d["reason"]) == (route, reason)
+    assert bool(d["problems"]) == (reason in ("format_only", "not_format_only"))
+
+
+def test_format_route_checks_the_given_answer_not_the_traces():
+    # The trace's own answer is well formed; a baseline's malformed answer on the same steps routes to FINAL.
+    assert format_route(ROUTE_TASK, ROUTE_TRACE, "@111[111]")["route"] == "format_check"
