@@ -100,6 +100,47 @@ replayed answer quoted (its values were right; only the quotes failed).
 - Known cost: quoted values always fail, but tasks 550 and 760 have quoted gold answers, so the
   check can turn a right quoted answer on those into a wrong unquoted one.
 
-**Dev results:** pending (run `notebooks/diagnose.ipynb`). To fill in: recovery split by code
-and FINAL source, abstentions, no-ops, whole-task repairs, tokens per task, and
-`scripts/localization.py` against the dev key for all three v2 diagnosers.
+**Dev results (2026-11-15, Colab T4; `results/repair/qwen3-8b_20261106-0703/*_v2/`):**
+
+| 14B forward | v1 | v2 |
+|---|---|---|
+| Code-repair recoveries (scorer) | 4/19: 28, 252, 575, 649 | 4/19: 575, 590, 649, 656 |
+| ... caused by the repair | 2/19: 28, 575 (252 artifact, 649 incidental) | 3/19: 575, 590, 656 (649 incidental) |
+| Format (FINAL) recoveries | 1/19: 643 | 3/19: 214, 447, 643 (all via the format check before repair) |
+| Abstentions | 0 | 1 (759, no-op twice) |
+| No-op repairs caught | n/a | 2 (419 fixed on retry, 759 abstained) |
+| Whole-task repairs | 254 (by inspection) | 0 |
+| Format fixes after replay | n/a | 0 needed |
+| Tokens per task | 7.5k | 7.2k (diagnosis 2.1k, repair 2.1k, replay 3.0k) |
+
+Against the dev key (14 tasks):
+
+| Diagnoser | faulty_step v1 → v2 | category v1 → v2 | FINAL labels found v1 → v2 |
+|---|---|---|---|
+| 14B forward | 7 → 8 | 6 → 8 | 0 → 1 |
+| 14B backward | 9 → **10** | 6 → 7 | 2 → **3** |
+| 8B forward | 5 → 6 | 4 → 5 | 0 → 0 |
+| Majority (2 of 3) | 7 → 8 | 5 → 6 | 0 → 1 |
+
+**Findings:**
+- **14B backward alone (10/14) beats the 2-of-3 majority (8/14)** on faulty_step and finds 3 of
+  the 4 FINAL labels; the majority finds 1.
+- **Routing problem: the format check sends 28 and 760 away from their code steps.** Both have
+  malformed answers, but the dev key labels them code steps (6 and 0): 28's answer leaves out
+  names whose values were never computed, and 760's answer is the template's placeholder
+  (`station`). The FINAL repair can only reuse printed values, so both failed; 28 was a v1 code
+  recovery.
+- **451: right values, lost on spacing.** The FINAL repair wrote `{'DATE TIME':0, ...}`; the gold
+  has a space after each colon, and the scorer compares strings exactly.
+- **254: right countries, quoted again.** The FINAL repair wrote `["Kuwait", "Saudi Arabia"]`
+  even after the retry named the quotes; the answer was kept with `format_ok: False`.
+- **759: the no-op guard abstained.** The teacher returned the original step with only comments
+  and prints changed, twice, so nothing was replayed (v1 replayed that near-copy).
+- **Artifact check (`scripts/inspect_repair.py --version v2`):** 575 (`pearsonr`, then the worker
+  drops NaN rows), 590 (correct column names; the worker finds the target is constant, so the
+  prediction is 4) and 656 (finds the `X` column; z-scores, mean, std) are genuine. 649 is
+  incidental in both v1 and v2: the original run had already recovered from the step-0
+  `KeyError`, and its real mistake was a hand-written population std at step 2; after the
+  step-0 repair the worker happened to use pandas' sample `.std()`, which matches the gold.
+- 590's repaired step dropped the original's `datetime` import and raised a `NameError`, which
+  the worker fixed in the next step.
