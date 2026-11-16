@@ -3,6 +3,8 @@
 Usage (from the repo root):
     python -m scripts.inspect_repair --traces_dir <pilot trace_<id>.json folder> \
         --replays_dir <run>/qwen3-14b_forward/replays [--task 759]
+    python -m scripts.inspect_repair --version v2 --traces_dir <...> \
+        --replays_dir <run>/qwen3-14b_forward_v2/replays --task 575 590 649 656
 
 Reads the committed rows in --repair_dir, the pilot traces (original step code) and the replay
 traces (repaired step output, worker steps after it). Prints only; changes nothing.
@@ -35,16 +37,21 @@ def lines(code):
 
 # ---- 1. agreement ------------------------------------------------------------------------------
 
-def agreement(repair_dir):
-    diags = {d: read_rows(os.path.join(repair_dir, d, "diagnoses.jsonl")) for d in DIAGNOSERS}
-    replays = read_rows(os.path.join(repair_dir, DIAGNOSERS[0], "replays.jsonl"))
+def folders_for(version):
+    """Diagnoser folder names; prompt versions after v1 have a _<version> suffix."""
+    return tuple(f"{d}_{version}" for d in DIAGNOSERS) if version and version != "v1" else DIAGNOSERS
+
+
+def agreement(repair_dir, folders=DIAGNOSERS):
+    diags = {d: read_rows(os.path.join(repair_dir, d, "diagnoses.jsonl")) for d in folders}
+    replays = read_rows(os.path.join(repair_dir, folders[0], "replays.jsonl"))
     print("1. Diagnoser agreement (faulty_step / category)\n")
-    print(f"{'task':>5}  " + "  ".join(f"{d:<26}" for d in DIAGNOSERS) + "  2of3  majority  recovered")
+    print(f"{'task':>5}  " + "  ".join(f"{d:<26}" for d in folders) + "  2of3  majority  recovered")
     agreed = agreed_recovered = 0
     for tid in replays:
-        labels = [diags[d].get(tid, {}).get("faulty_step") for d in DIAGNOSERS]
+        labels = [diags[d].get(tid, {}).get("faulty_step") for d in folders]
         cells = [f"{str(diags[d][tid]['faulty_step']):>5} {str(diags[d][tid]['category']):<20}"
-                 if tid in diags[d] else f"{'-':<26}" for d in DIAGNOSERS]
+                 if tid in diags[d] else f"{'-':<26}" for d in folders]
         top, n = collections.Counter(map(str, labels)).most_common(1)[0]
         ok = n >= 2 and top != "None"
         rec = replays[tid]["recovered"]
@@ -59,8 +66,8 @@ def agreement(repair_dir):
 
 # ---- 2. code repairs ---------------------------------------------------------------------------
 
-def code_repairs(repair_dir, traces_dir, replays_dir):
-    replays = read_rows(os.path.join(repair_dir, DIAGNOSERS[0], "replays.jsonl"))
+def code_repairs(repair_dir, traces_dir, replays_dir, folders=DIAGNOSERS):
+    replays = read_rows(os.path.join(repair_dir, folders[0], "replays.jsonl"))
     print("\n\n2. Code repairs\n")
     print(f"{'task':>5} {'step':>4} {'orig':>5} {'new':>4}  {'answer in repaired output':<26} "
           f"{'steps after':>11}  {'recovered':<9} flag")
@@ -119,13 +126,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repair_dir", default=REPAIR_DIR)
     ap.add_argument("--traces_dir", required=True, help="folder with the pilot's trace_<id>.json")
-    ap.add_argument("--replays_dir", default=None, help="default: <repair_dir>/qwen3-14b_forward/replays")
-    ap.add_argument("--task", type=int, default=759)
+    ap.add_argument("--replays_dir", default=None, help="default: <repair_dir>/<14B forward folder>/replays")
+    ap.add_argument("--version", default="v1", help="prompt version of the folders to read (v1, v2, ...)")
+    ap.add_argument("--task", type=int, nargs="+", default=[759])
     args = ap.parse_args()
-    replays_dir = args.replays_dir or os.path.join(args.repair_dir, DIAGNOSERS[0], "replays")
-    agreement(args.repair_dir)
-    code_repairs(args.repair_dir, args.traces_dir, replays_dir)
-    show_task(args.task, args.traces_dir, replays_dir)
+    folders = folders_for(args.version)
+    replays_dir = args.replays_dir or os.path.join(args.repair_dir, folders[0], "replays")
+    agreement(args.repair_dir, folders)
+    code_repairs(args.repair_dir, args.traces_dir, replays_dir, folders)
+    for tid in args.task:
+        show_task(tid, args.traces_dir, replays_dir)
 
 
 if __name__ == "__main__":
