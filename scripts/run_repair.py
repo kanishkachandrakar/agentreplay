@@ -29,8 +29,8 @@ import time
 from agentreplay import data
 from agentreplay.agent import OllamaLLM
 from agentreplay.baselines import FROZEN_WORKER, CountingLLM, check_model
-from agentreplay.checks import check_answer_format, format_only_failure, printed_outputs, whole_task
-from agentreplay.diagnose import PROMPT_VERSION, PROMPTS, diagnose, repair, replay_kwargs
+from agentreplay.checks import check_answer_format, format_route, whole_task
+from agentreplay.diagnose import PROMPT_VERSION, PROMPTS, diagnose, final_diagnosis, repair, replay_kwargs
 from agentreplay.replay import replay
 from agentreplay.scoring import score
 from scripts.run_baselines import PILOT_DIR, load_failed_traces, read_rows, select_failed_tasks
@@ -40,7 +40,6 @@ TEACHER = {"model": "qwen3:14b", "num_ctx": 16384}
 # Rows in one folder must agree on these. Rows written before versioning are prompt v1.
 SETUP_KEYS = ("diagnoser_model", "prompt", "prompt_version", "format_check")
 SETUP_DEFAULTS = {"prompt_version": "v1"}
-FORMAT_REASON = "The final answer does not follow the required format: {problems}."
 
 
 def append_row(path, row):
@@ -101,11 +100,6 @@ def _format_problems(answer, task):
     return check_answer_format(answer, task["format"]) if answer is not None else []
 
 
-def _final_diagnosis(problems):
-    return {"faulty_step": "FINAL", "category": "format",
-            "reason": FORMAT_REASON.format(problems="; ".join(problems))}
-
-
 def _scored(task, new, extra):
     correct, per, pred = score(new["final_answer"], task["gold"])
     ftype = failure_type(new, correct, pred)
@@ -133,13 +127,14 @@ def diagnosis_step(traces, teacher, prompt):
 def repair_step(traces, teacher, diagnoses, format_check=True):
     def step(task):
         trace = traces[task["id"]]
-        problems = _format_problems(trace["final_answer"], task) if format_check else []
         # Deterministic override: if only the answer line is wrong (every value was printed),
         # fix the answer line whatever the diagnosis said. Otherwise follow the diagnosis.
-        format_only = bool(problems) and format_only_failure(trace["final_answer"], task["format"],
-                                                             printed_outputs(trace))
+        decision = (format_route(task, trace, trace["final_answer"]) if format_check
+                    else {"route": "diagnosis", "problems": []})
+        problems = decision["problems"]
+        format_only = decision["route"] == "format_check"
         if format_only:
-            fix = repair(task, trace, _final_diagnosis(problems), teacher, check_format=True)
+            fix = repair(task, trace, final_diagnosis(problems), teacher, check_format=True)
             route = "format_check"
         else:
             fix = repair(task, trace, diagnoses[task["id"]], teacher, check_format=format_check)
@@ -198,7 +193,7 @@ def format_fix_step(replays, teacher, replay_dir):
         problems = replays[task["id"]]["format_problems_after"]
         with open(os.path.join(replay_dir, f"trace_{task['id']}.json")) as f:
             replayed = json.load(f)
-        fix = repair(task, replayed, _final_diagnosis(problems), teacher, check_format=True)
+        fix = repair(task, replayed, final_diagnosis(problems), teacher, check_format=True)
         row = {"problems": problems, "fix": fix, "kind": fix["kind"], "recovered": False,
                "final_answer": None, "failure_type": "abstained",
                "tokens": fix["prompt_tokens"] + fix["completion_tokens"], "llm_calls": fix["llm_calls"]}

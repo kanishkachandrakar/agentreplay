@@ -531,3 +531,31 @@ def test_noop_and_whole_task_are_counted(task, tmp_path):
     _, s = run(tasks, traces, ScriptedLLM([DIAG_STEP1, NOOP_STEP1, NOOP_STEP1]), NoCalls(), "forward",
                str(tmp_path / "b"), log=lambda *_: None)
     assert s["noop_abstentions"] == 1 and s["abstention_rate"] == 1.0
+
+
+# ---- format_fix: the format check on any answer (e.g. baseline outputs) ---------------------------
+
+from agentreplay.diagnose import format_fix  # noqa: E402
+
+
+def test_format_fix_routes_without_a_model(task):
+    trace = failed_trace(task)  # step 1 printed 20.0
+    d = format_fix(task, trace, "The mean is 20.0")
+    assert d["route"] == "format_check" and d["reason"] == "format_only"
+    assert d["repaired_answer"] is None and d["fix"] is None
+    assert format_fix(task, trace, "The mean is 68.0", NoCalls())["reason"] == "not_format_only"
+    assert format_fix(task, trace, "@mean_f[20.0]", NoCalls())["reason"] == "well_formed"
+    assert format_fix(task, trace, None, NoCalls())["reason"] == "no_answer"
+
+
+def test_format_fix_repairs_the_given_answer_and_replays(task):
+    trace = failed_trace(task)
+    llm = ScriptedLLM(['FINAL ANSWER: @mean_f["20.0"]', "FINAL ANSWER: @mean_f[20.0]"])
+    d = format_fix(task, trace, "mean_f = 20.0", llm)
+    assert d["repaired_answer"] == "@mean_f[20.0]" and d["format_ok"] is True
+    assert d["fix"]["kind"] == "final_answer" and d["fix"]["llm_calls"] == 2  # quoted, retried once
+    prompt = llm.prompts[0][1]["content"]
+    assert "FINAL ANSWER: mean_f = 20.0" in prompt and "@mean_f is missing" in prompt  # the given answer
+    assert trace["final_answer"] == "@mean_f[20.0]"  # the trace itself is not changed
+    new = replay(task, trace, None, repaired_answer=d["repaired_answer"])
+    assert new["final_answer"] == "@mean_f[20.0]" and not score(new["final_answer"], task["gold"])[0]

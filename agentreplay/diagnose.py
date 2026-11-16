@@ -15,7 +15,7 @@ import json
 import re
 
 from .agent import CODE_RE, FINAL_RE, _strip_think
-from .checks import check_answer_format, is_noop
+from .checks import check_answer_format, format_route, is_noop
 from .replay import localize_paths
 from .scoring import extract
 
@@ -403,3 +403,36 @@ def repair(task, trace, diagnosis, llm, check_format=True):
 def replay_kwargs(fix):
     """The arguments of replay() for a repair: replay(task, trace, fix.get("step"), llm, **replay_kwargs(fix))."""
     return {key: fix[key] for key in ("repaired_code", "repaired_answer") if key in fix}
+
+
+# ---- the format check on any answer ------------------------------------------------------------
+
+FORMAT_REASON = "The final answer does not follow the required format: {problems}."
+
+
+def final_diagnosis(problems):
+    """The diagnosis the format check hands to repair(): FINAL, category format, its problems."""
+    return {"faulty_step": "FINAL", "category": "format",
+            "reason": FORMAT_REASON.format(problems="; ".join(problems))}
+
+
+def format_fix(task, trace, final_answer, llm=None):
+    """Route one answer with the format check and, if it is a format-only failure, repair it.
+
+    Works on any run with the pilot's trace layout (pilot, baselines, replays): `trace` gives the
+    steps and printed outputs, `final_answer` is the answer to check (e.g. a baseline attempt's).
+    Returns checks.format_route()'s {"route", "reason", "problems"} plus
+      "repaired_answer": the FINAL repair's answer, or None if not routed there or no llm given,
+      "format_ok": whether that answer passes the format check (None if no repair),
+      "fix": repair()'s full result (None if no repair), with tokens and the teacher's reply.
+    Without `llm` only the routing decision is made (no model calls). The repair prompt says the
+    answer was marked incorrect, so call it on failed runs. No gold is used.
+    To score the repaired run: replay(task, trace, None, repaired_answer=...) and score() as usual.
+    """
+    out = {**format_route(task, trace, final_answer), "repaired_answer": None, "format_ok": None, "fix": None}
+    if out["route"] != "format_check" or llm is None:
+        return out
+    fix = repair(task, {**trace, "final_answer": final_answer}, final_diagnosis(out["problems"]), llm,
+                 check_format=True)
+    out.update(fix=fix, repaired_answer=fix.get("repaired_answer"), format_ok=fix.get("format_ok"))
+    return out
