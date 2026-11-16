@@ -113,7 +113,14 @@ stored here.
   and 31.6% within 3 attempts (6.2k tokens per attempt); error-only fixes 21.1% and 31.6%
   (7.7k tokens per attempt). Details: `results/baselines/qwen3-8b_20261106-0703/README.md`.
 - Diagnose → repair → replay on the same 19 runs (teacher `qwen3:14b`, ID `bdbd181c33f2`, forward
-  prompt; Colab T4, 2026-11-15): fixes 26.3% in one attempt (21.1% by code repairs, plus 1
-  format-only `FINAL` fix), no abstentions, 7.5k tokens per task. Rows and summaries:
-  `results/repair/qwen3-8b_20261106-0703/` (also 14B-backward and 8B-forward diagnoses for voting).
+  prompt, one attempt; Colab T4, 2026-11-15), code and format recoveries counted separately:
+  - Prompts v1: 4/19 by code repair (2 caused by the repair; 252 is a scoring artifact and 649
+    incidental) and 1/19 by a format (`FINAL`) fix; 7.5k tokens per task.
+  - Prompts v2: 4/19 by code repair (3 caused by the repair; 649 incidental) and 3/19 by a
+    format fix, all through the deterministic format check; 1 abstention; 7.2k tokens per task.
+  - Faulty-step accuracy against the dev key (14 tasks), v2: 14B backward 10/14, 14B forward
+    8/14, 8B forward 6/14, 2-of-3 majority 8/14.
+
+  Rows and summaries: `results/repair/qwen3-8b_20261106-0703/` (v2 in the `*_v2` folders).
+  Details: [docs/prompt_log.md](docs/prompt_log.md).
 
