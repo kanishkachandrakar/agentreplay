@@ -99,6 +99,20 @@ suffix. `--diagnose_only` writes only the diagnoses, for voting; `--no_format_ch
 format check off (ablation). Re-running a command resumes it. Prompt versions and their dev
 results: [docs/prompt_log.md](docs/prompt_log.md).
 
+**The format check on other outputs** (e.g. baseline attempts, any trace with the pilot's
+layout). `format_fix` routes one answer and, for a format-only failure, does the FINAL repair:
+```python
+from agentreplay.diagnose import format_fix
+d = format_fix(task, trace, final_answer)          # routing only, no model calls
+d = format_fix(task, trace, final_answer, teacher) # also repairs format-only failures
+d["route"]            # "format_check" (FINAL repair applies) or "diagnosis"
+d["reason"]           # format_only, not_format_only, well_formed or no_answer
+d["repaired_answer"]  # the FINAL-repaired answer, or None
+```
+`trace` supplies the printed outputs; `final_answer` is the answer checked (it need not be
+`trace["final_answer"]`). No gold is used. To score a repaired answer, replay it with
+`replay(task, trace, None, repaired_answer=d["repaired_answer"])` and score the result.
+
 ## Data
 DABench is downloaded at runtime from the InfiAgent repository (Apache-2.0) and is not
 stored here.
@@ -118,9 +132,14 @@ stored here.
     incidental) and 1/19 by a format (`FINAL`) fix; 7.5k tokens per task.
   - Prompts v2: 4/19 by code repair (3 caused by the repair; 649 incidental) and 3/19 by a
     format fix, all through the deterministic format check; 1 abstention; 7.2k tokens per task.
-  - Faulty-step accuracy against the dev key (14 tasks), v2: 14B backward 10/14, 14B forward
-    8/14, 8B forward 6/14, 2-of-3 majority 8/14.
+  - Prompts v3 (frozen, git tag `prompts-v3-frozen`): 4/19 by code repair (575, 590, 649, 656;
+    649 is incidental and 590 trivial, as its target column is constant) and 5/19 by a format
+    fix (214, 254, 447, 451, 643); 1 abstention; 7.6k tokens per task. The format gains are on
+    the tasks v3 was tuned on, so dev overstates what to expect on held-out.
+  - Faulty-step accuracy against the dev key (14 tasks), v2 and v3 (same diagnoses): 14B
+    backward 10/14, 14B forward 8/14, 8B forward 6/14, 2-of-3 majority 8/14.
 
-  Rows and summaries: `results/repair/qwen3-8b_20261106-0703/` (v2 in the `*_v2` folders).
+  Rows and summaries: `results/repair/qwen3-8b_20261106-0703/` (v2 and v3 in the `*_v2` and
+  `*_v3` folders).
   Details: [docs/prompt_log.md](docs/prompt_log.md).
 
