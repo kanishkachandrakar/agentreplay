@@ -338,7 +338,7 @@ def test_summarize_with_no_rows():
 
 # ---- v2: prompt rules, version, no-op guard, FINAL format retry --------------------------------
 
-def test_v2_rules_and_version_are_recorded(task):
+def test_rules_and_version_are_recorded(task):
     from agentreplay.diagnose import PROMPT_VERSION
     trace = failed_trace(task)
     for p in ("forward", "backward"):
@@ -347,7 +347,7 @@ def test_v2_rules_and_version_are_recorded(task):
         assert "A data-loading or inspection step is the faulty step only if" in text
     d = diagnose(task, trace, ScriptedLLM([DIAG_STEP1]))
     fix = repair(task, trace, d, ScriptedLLM([FIX_STEP1]))
-    assert d["prompt_version"] == fix["prompt_version"] == PROMPT_VERSION == "v2"
+    assert d["prompt_version"] == fix["prompt_version"] == PROMPT_VERSION == "v3"
 
 
 def test_repair_prompt_asks_for_a_minimal_grounded_change(task):
@@ -423,8 +423,8 @@ def test_every_row_records_the_prompt_version(task, tmp_path):
     run(tasks, traces, ScriptedLLM([DIAG_STEP1, FIX_STEP1]), ScriptedLLM(["FINAL ANSWER: @mean_f[68.0]"]),
         "forward", str(tmp_path), log=lambda *_: None)
     for name in ("diagnoses", "repairs", "replays", "outcomes"):
-        assert {r["prompt_version"] for r in rows_of(tmp_path / f"{name}.jsonl")} == {"v2"}
-    assert json.load(open(tmp_path / "summary.json"))["prompt_version"] == "v2"
+        assert {r["prompt_version"] for r in rows_of(tmp_path / f"{name}.jsonl")} == {"v3"}
+    assert json.load(open(tmp_path / "summary.json"))["prompt_version"] == "v3"
 
 
 def test_folder_with_v1_rows_is_refused(task, tmp_path):
@@ -438,14 +438,14 @@ def test_folder_with_v1_rows_is_refused(task, tmp_path):
 
 def test_default_out_folder_names():
     from scripts.run_repair import default_out
-    assert default_out("results/pilot/p1/", "qwen3:14b", "forward", False, True).endswith("p1/qwen3-14b_forward_v2")
-    assert default_out("p1", "qwen3:8b", "backward", True, True).endswith("qwen3-8b_backward_v2")
-    assert default_out("p1", "qwen3:14b", "forward", False, False).endswith("qwen3-14b_forward_v2_nofmt")
+    assert default_out("results/pilot/p1/", "qwen3:14b", "forward", False, True).endswith("p1/qwen3-14b_forward_v3")
+    assert default_out("p1", "qwen3:8b", "backward", True, True).endswith("qwen3-8b_backward_v3")
+    assert default_out("p1", "qwen3:14b", "forward", False, False).endswith("qwen3-14b_forward_v3_nofmt")
 
 
-def test_malformed_original_answer_goes_to_final_repair(task, tmp_path):
+def test_format_only_failure_goes_to_final_repair(task, tmp_path):
     tasks, traces = one_task(task)
-    traces[1]["final_answer"] = "The mean is 68.0 F."  # no @mean_f[...]
+    traces[1]["final_answer"] = "The mean is 20.0 F."  # no @mean_f[...]; 20.0 was printed at step 1
     order = []
     teacher = logged_llm("teacher", [DIAG_STEP1, "FINAL ANSWER: @mean_f[68.0]"], order)
     _, s = run(tasks, traces, teacher, logged_llm("worker", [], order), "forward", str(tmp_path),
@@ -453,12 +453,38 @@ def test_malformed_original_answer_goes_to_final_repair(task, tmp_path):
     assert order == ["teacher", "teacher"]  # no code repair, no worker call
     rep = rows_of(tmp_path / "repairs.jsonl")[0]
     assert rep["route"] == "format_check" and rep["format_problems_before"] == ["@mean_f is missing"]
+    assert rep["format_only"] is True
     assert "@mean_f is missing" in teacher.prompts[1][1]["content"]
     o = rows_of(tmp_path / "outcomes.jsonl")[0]
     assert o["faulty_step"] == 1 and o["bucket"] == "final_answer" and o["recovered"]
     assert o["final_source"] == "format_check_before_repair"
     assert s["recovered_by_code_repair"] == 0 and s["recovered_by_final_answer_repair"] == 1
     assert s["final_answer_sources"] == {"format_check_before_repair": {"n": 1, "recovered": 1}}
+
+
+def test_malformed_answer_with_unprinted_values_follows_the_diagnosis(task, tmp_path):
+    """28/760-like: the answer is malformed, but 68.0 was never printed, so this is not a
+    format-only failure. The diagnosed step is repaired, and the replayed answer is still checked."""
+    tasks, traces = one_task(task)
+    traces[1]["final_answer"] = "The mean is 68.0 F."
+    order = []
+    teacher = logged_llm("teacher", [DIAG_STEP1, FIX_STEP1, "FINAL ANSWER: @mean_f[68.0]"], order)
+    worker = logged_llm("worker", ['FINAL ANSWER: @mean_f["68.0"]'], order)
+    _, s = run(tasks, traces, teacher, worker, "forward", str(tmp_path), log=lambda *_: None)
+    rep = rows_of(tmp_path / "repairs.jsonl")[0]
+    assert rep["route"] == "diagnosis" and rep["format_only"] is False
+    assert rep["format_problems_before"] == ["@mean_f is missing"] and rep["fix"]["kind"] == "code"
+    assert order == ["teacher", "teacher", "worker", "teacher"]  # code repair, replay, format fix
+    o = rows_of(tmp_path / "outcomes.jsonl")[0]
+    assert o["recovered"] and o["final_source"] == "format_check_after_replay" and o["bucket"] == "final_answer"
+
+
+def test_final_repair_prompt_asks_for_values_as_printed(task):
+    llm = ScriptedLLM(["FINAL ANSWER: @mean_f[20.0]"])
+    repair(task, failed_trace(task), {"faulty_step": "FINAL", "category": "format", "reason": "r"}, llm)
+    prompt = llm.prompts[0][1]["content"]
+    assert "exactly as it was printed, with the same spacing and punctuation" in prompt
+    assert "Never wrap a value in quotation marks" in prompt and "separated by a comma and a space" in prompt
 
 
 def test_malformed_replayed_answer_gets_one_format_fix(task, tmp_path):

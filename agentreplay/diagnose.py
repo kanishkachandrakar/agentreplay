@@ -20,7 +20,7 @@ from .replay import localize_paths
 from .scoring import extract
 
 # Bump on any change to a prompt below; every result row records it. History: docs/prompt_log.md.
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 
 CATEGORIES = ("comprehension", "data_handling", "method", "code_error", "format", "budget",
               "benchmark_issue")
@@ -281,9 +281,12 @@ A reviewer found that the steps printed the right values but the final answer is
 - reason: {reason}
 
 Write the corrected final answer in exactly the required format: {format}
-Use only values printed in the steps above, rounded as the constraints ask. Do not invent values.
-Write every @name from the format exactly once, with its value inside square brackets and no
-quotes around the value.
+Use only values printed in the steps above. Do not invent values.
+- Copy each value exactly as it was printed, with the same spacing and punctuation. Only round a
+  number if the constraints ask for fewer decimals than were printed.
+- Never wrap a value in quotation marks.
+- Write a list of strings as its items separated by a comma and a space, e.g. @name[a, b].
+- Write every @name from the format exactly once, with its value inside square brackets.
 
 Reply with one line: FINAL ANSWER: followed by the answer."""
 

@@ -8,8 +8,9 @@ Usage (from the repo root, with Ollama running, qwen3:14b and the frozen qwen3:8
 Runs model-major so Ollama never swaps models per trace, in four phases, each resumable:
   1. the teacher diagnoses every task      -> <out>/diagnoses.jsonl
   2. the teacher repairs every diagnosis   -> <out>/repairs.jsonl
-     If the failed run's answer fails the deterministic format check, the teacher does the
-     FINAL (answer-only) repair instead of following the diagnosis.
+     If the failed run's answer fails the deterministic format check and every value in it
+     was printed (a format-only failure), the teacher does the FINAL (answer-only) repair
+     instead of following the diagnosis.
   3. the frozen 8B worker replays (temp 0) -> <out>/replays.jsonl, scored
   4. the teacher fixes the format once     -> <out>/format_fixes.jsonl
      only for code repairs whose replayed answer fails the format check.
@@ -28,7 +29,7 @@ import time
 from agentreplay import data
 from agentreplay.agent import OllamaLLM
 from agentreplay.baselines import FROZEN_WORKER, CountingLLM, check_model
-from agentreplay.checks import check_answer_format, whole_task
+from agentreplay.checks import check_answer_format, format_only_failure, printed_outputs, whole_task
 from agentreplay.diagnose import PROMPT_VERSION, PROMPTS, diagnose, repair, replay_kwargs
 from agentreplay.replay import replay
 from agentreplay.scoring import score
@@ -133,13 +134,17 @@ def repair_step(traces, teacher, diagnoses, format_check=True):
     def step(task):
         trace = traces[task["id"]]
         problems = _format_problems(trace["final_answer"], task) if format_check else []
-        if problems:  # deterministic override: fix the answer line, whatever the diagnosis said
+        # Deterministic override: if only the answer line is wrong (every value was printed),
+        # fix the answer line whatever the diagnosis said. Otherwise follow the diagnosis.
+        format_only = bool(problems) and format_only_failure(trace["final_answer"], task["format"],
+                                                             printed_outputs(trace))
+        if format_only:
             fix = repair(task, trace, _final_diagnosis(problems), teacher, check_format=True)
             route = "format_check"
         else:
             fix = repair(task, trace, diagnoses[task["id"]], teacher, check_format=format_check)
             route = "diagnosis"
-        return {"fix": fix, "route": route, "format_problems_before": problems,
+        return {"fix": fix, "route": route, "format_problems_before": problems, "format_only": format_only,
                 "log": f"{fix['kind']} (via {route})"}
     return step
 
