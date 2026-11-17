@@ -1,11 +1,14 @@
-"""RQ1 baselines: restart from scratch, and retry from the final error only.
+"""RQ1 baselines: restart from scratch, retry from the final error only, and let the teacher
+restart from scratch.
 
-Both baselines start a brand-new worker run in a clean executor, so neither sees the steps
-of the failed run:
+All baselines start a brand-new run in a clean executor, so none sees the steps of the failed run:
 
-- restart:    the original task prompt, sampled with a new seed.
-- error_only: the original task prompt plus a short note on how the failed run ended (its
-              final answer, and the error message of its last step if it had one).
+- restart:         the frozen worker, the original task prompt, sampled with a new seed.
+- error_only:      the frozen worker, the original task prompt plus a short note on how the failed
+                   run ended (its final answer, and the error message of its last step if it had one).
+- teacher_restart: the teacher model (qwen3:14b) in the worker's place, the original task prompt,
+                   with the same harness and sampling as restart. It asks whether the repair
+                   method's gains come from the trace, or just from a stronger model.
 
 The note is built only from the end of the trace. It never reads gold answers or the
 per-answer scores stored in pilot traces. The one piece of scorer information it carries is
@@ -13,7 +16,8 @@ per-answer scores stored in pilot traces. The one piece of scorer information it
 
 Retries need sampling. The frozen worker runs at temperature 0, so a restart with the same
 settings would reproduce the failed run token for token. The model weights stay frozen; only
-decoding changes (RETRY_SAMPLING, with seed = attempt number).
+decoding changes (RETRY_SAMPLING, with seed = attempt number). Which model a method runs is in
+METHOD_MODELS; the runner picks it, so run_baseline() itself works with any model.
 """
 import time
 
@@ -24,11 +28,13 @@ from .executor import Executor
 from .scoring import extract
 
 FROZEN_WORKER = {"model": "qwen3:8b", "id": "500a1f067a9f"}
+FROZEN_TEACHER = {"model": "qwen3:14b", "id": "bdbd181c33f2"}  # the diagnoser/repairer in run_repair
 
 # Qwen3 model card, non-thinking mode (the worker calls Ollama with think=False).
 RETRY_SAMPLING = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0}
 
-METHODS = ("restart", "error_only")
+METHODS = ("restart", "error_only", "teacher_restart")
+METHOD_MODELS = {"restart": FROZEN_WORKER, "error_only": FROZEN_WORKER, "teacher_restart": FROZEN_TEACHER}
 MAX_NOTE_ANSWER = 500
 
 
@@ -118,7 +124,7 @@ def fresh_run(task, llm, note=None, max_steps=8, timeout=60):
 
 def run_baseline(method, task, llm, failed_trace=None, max_steps=8, timeout=60):
     """Run one baseline attempt and return its trace (unscored)."""
-    if method == "restart":
+    if method in ("restart", "teacher_restart"):
         note = None
     elif method == "error_only":
         if failed_trace is None:

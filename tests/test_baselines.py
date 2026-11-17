@@ -10,7 +10,8 @@ import pytest
 from agentreplay import baselines, data
 from agentreplay.agent import initial_messages, run_agent
 from agentreplay.baselines import ending_note, run_baseline, sampling_llm
-from scripts.run_baselines import load_failed_traces, run_attempts, select_failed_tasks, summarize
+from scripts.run_baselines import (load_failed_traces, resolve_model, run_attempts, select_failed_tasks,
+                                   summarize)
 
 
 class ScriptedLLM:
@@ -259,3 +260,40 @@ def test_load_failed_traces_reports_missing_files(task, tmp_path):
     assert load_failed_traces(str(tmp_path), [task], "qwen3:8b")[1]["task_id"] == 1
     with pytest.raises(FileNotFoundError, match=r"\[2\]"):
         load_failed_traces(str(tmp_path), [task, {**task, "id": 2}], "qwen3:8b")
+
+
+# ---- teacher_restart -----------------------------------------------------------------------
+
+def test_teacher_restart_sees_only_the_task(task):
+    llm = ScriptedLLM(solve(task))
+    trace = run_baseline("teacher_restart", task, llm)
+    assert llm.prompts[0] == initial_messages(task)
+    assert trace["baseline"] == {"method": "teacher_restart", "note": None}
+    assert trace["final_answer"] == "@mean_f[68.0]"
+
+
+def test_each_method_has_its_frozen_model():
+    assert baselines.METHOD_MODELS["teacher_restart"] == {"model": "qwen3:14b", "id": "bdbd181c33f2"}
+    assert resolve_model("restart") == ("qwen3:8b", "500a1f067a9f")
+    assert resolve_model("error_only") == ("qwen3:8b", "500a1f067a9f")
+    assert resolve_model("teacher_restart") == ("qwen3:14b", "bdbd181c33f2")
+    assert resolve_model("teacher_restart", "qwen3:14b") == ("qwen3:14b", "bdbd181c33f2")
+    assert resolve_model("restart", "other:7b", "abc") == ("other:7b", "abc")
+    with pytest.raises(SystemExit, match="pass --expected_id"):
+        resolve_model("restart", "other:7b")
+
+
+def test_teacher_uses_the_same_sampling_as_restart():
+    worker, teacher = sampling_llm(seed=2), sampling_llm("qwen3:14b", seed=2)
+    assert teacher.model == "qwen3:14b" and teacher.options == worker.options
+
+
+def test_teacher_restart_rows_go_to_their_own_file(task, tmp_path):
+    tasks, by_id = two_tasks(task)
+    run_attempts("restart", tasks, 1, make_scripted(by_id, good_seed=1), str(tmp_path), log=lambda *_: None)
+    s = run_attempts("teacher_restart", tasks, 1, make_scripted(by_id, good_seed=1), str(tmp_path),
+                     log=lambda *_: None)
+    assert s["n_tasks"] == 2  # not skipped as already done by restart
+    rows = [json.loads(x) for x in open(tmp_path / "teacher_restart.jsonl")]
+    assert {r["method"] for r in rows} == {"teacher_restart"}
+    assert (tmp_path / "teacher_restart" / "trace_1_a1.json").exists()

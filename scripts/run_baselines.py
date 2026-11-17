@@ -3,6 +3,7 @@
 Usage (from the repo root, with Ollama running and qwen3:8b pulled):
     python -m scripts.run_baselines --method restart --attempts 5
     python -m scripts.run_baselines --method error_only --attempts 3 --traces_dir <folder with trace_*.json>
+    python -m scripts.run_baselines --method teacher_restart --attempts 3      (needs qwen3:14b pulled)
 
 Each attempt appends one JSON row to <out>/<method>.jsonl and saves its full trace to
 <out>/<method>/trace_<id>_a<attempt>.json. Attempts run attempt-major (every task's attempt 1,
@@ -16,7 +17,7 @@ import os
 import time
 
 from agentreplay import data
-from agentreplay.baselines import (FROZEN_WORKER, METHODS, RETRY_SAMPLING, check_model,
+from agentreplay.baselines import (METHOD_MODELS, METHODS, RETRY_SAMPLING, check_model,
                                    run_baseline, sampling_llm)
 from agentreplay.scoring import score
 from scripts.run_pilot import failure_type
@@ -152,6 +153,20 @@ def summarize(rows):
     }
 
 
+def resolve_model(method, model=None, expected_id=None):
+    """(model, expected ID) for a method: its frozen model unless another is named.
+
+    Another model needs its ID passed explicitly, so no run goes unchecked.
+    """
+    frozen = METHOD_MODELS[method]
+    model = model or frozen["model"]
+    if expected_id is None and model == frozen["model"]:
+        expected_id = frozen["id"]
+    if expected_id is None:
+        raise SystemExit(f"{model} is not the frozen model for {method}; pass --expected_id.")
+    return model, expected_id
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--method", required=True, choices=METHODS)
@@ -159,23 +174,25 @@ def main():
     ap.add_argument("--pilot_dir", default=PILOT_DIR, help="folder with the pilot summary.json")
     ap.add_argument("--traces_dir", default=None, help="folder with pilot trace_<id>.json (default: pilot_dir)")
     ap.add_argument("--out", default=os.path.join("results", "baselines", os.path.basename(PILOT_DIR)))
-    ap.add_argument("--model", default=FROZEN_WORKER["model"])
-    ap.add_argument("--expected_id", default=FROZEN_WORKER["id"])
+    ap.add_argument("--model", default=None, help="default: the method's frozen model (METHOD_MODELS)")
+    ap.add_argument("--expected_id", default=None, help="default: that model's frozen ID")
     ap.add_argument("--host", default="http://localhost:11434")
     ap.add_argument("--max_steps", type=int, default=8)
     ap.add_argument("--limit", type=int, default=None, help="only the first N failed tasks (smoke test)")
     args = ap.parse_args()
+    args.model, args.expected_id = resolve_model(args.method, args.model, args.expected_id)
 
     digest, version = check_model(args.model, args.expected_id, args.host)
-    print(f"{args.model} ID {digest[:12]} (frozen ID matches), Ollama {version}")
+    print(f"{args.method}: {args.model} ID {digest[:12]} (frozen ID matches), Ollama {version}")
 
     with open(os.path.join(args.pilot_dir, "summary.json")) as f:
         summary = json.load(f)
-    if summary["report"]["model"] != args.model:
-        raise ValueError(f"Pilot used {summary['report']['model']}, not {args.model}.")
+    pilot_model = summary["report"]["model"]
+    if args.method != "teacher_restart" and pilot_model != args.model:
+        raise ValueError(f"Pilot used {pilot_model}, not {args.model}.")
     tasks, orig = select_failed_tasks(summary, data.load(data.download()))
     tasks = tasks[: args.limit] if args.limit else tasks
-    traces = (load_failed_traces(args.traces_dir or args.pilot_dir, tasks, args.model)
+    traces = (load_failed_traces(args.traces_dir or args.pilot_dir, tasks, pilot_model)
               if args.method == "error_only" else None)
 
     extra = {"model": args.model, "model_digest": digest, "ollama_version": version,
