@@ -1,0 +1,9 @@
+{
+  "model": "qwen3:8b",
+  "model_digest": "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41",
+  "ollama_version": "0.40.16",
+  "split": "heldout",
+  "seed": 0,
+  "max_steps": 8,
+  "temperature": 0.0
+}

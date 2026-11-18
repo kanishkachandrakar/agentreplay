@@ -41,8 +41,9 @@ We assume:
 - [x] Data loader with CSV-grouped dev/held-out split (77 / 180 questions)
 - [x] Worker agent, sandboxed executor, trace logger, official-rule scoring
 - [x] Pilot run and model freeze
-- [x] Baselines: restart, error-only repair
+- [x] Baselines: restart, error-only repair, teacher-restart; format check on baseline outputs
 - [x] Diagnoser (forward / backward prompt) → repair → replay, single attempt
+- [x] Held-out worker run (180 questions)
 - [ ] LangGraph loop: diagnose (3-agent voting) → repair → replay → check
 - [ ] Evaluation and demo
 
@@ -52,12 +53,11 @@ How we address the TA's proposal feedback: [docs/ta_feedback.md](docs/ta_feedbac
 ```
 agentreplay/   data.py (DABench + splits), agent.py (worker + traces),
                executor.py (sandboxed steps), scoring.py (closed-form scoring),
-               replay.py (replay from a repaired step), baselines.py (restart, error-only),
-               diagnose.py (find the faulty step, repair it),
+               replay.py (replay from a repaired step), baselines.py (restart, error-only, teacher-restart), diagnose.py (find the faulty step, repair it),
                checks.py (no-op, whole-task and answer-format checks)
 scripts/       run_pilot.py, run_baselines.py, run_repair.py, inspect_repair.py,
-               show_trace.py, agreement.py, localization.py
-notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb (Colab)
+               show_trace.py, agreement.py, localization.py, format_check_baselines.py
+notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb, heldout_and_teacher.ipynb (Colab)
 docs/          labeling_guide.md, label_sheet_template.csv, ta_feedback.md,
                prompt_log.md (prompt versions and dev results)
 tests/         unit tests, no GPU needed (python -m pytest tests -q)
@@ -72,13 +72,23 @@ Open `notebooks/pilot.ipynb` in Colab with a T4 GPU and run all cells. Locally, 
 pip install -r requirements.txt
 python -m scripts.run_pilot --model qwen3:8b --n 50
 ```
+The held-out run (all 180 questions; rerun the same command to resume) is in
+`notebooks/heldout_and_teacher.ipynb`, or locally:
+```
+python -m scripts.run_pilot --split heldout --run_dir <folder>
+```
+
 ## Run the baselines
 Open `notebooks/baselines.ipynb` in Colab with a T4 GPU and run all cells. Locally, with Ollama
 running and the frozen `qwen3:8b` pulled:
 ```
 python -m scripts.run_baselines --method restart --attempts 5
 python -m scripts.run_baselines --method error_only --attempts 3 --traces_dir <folder with the pilot's trace_<id>.json files>
+python -m scripts.run_baselines --method teacher_restart --attempts 3
+python -m scripts.format_check_baselines --dir <folder with the rows and the <method>/ trace folders>
 ```
+
+Teacher-restart (needs `qwen3:14b` pulled) and the format check also run in `notebooks/heldout_and_teacher.ipynb`.
 
 ## Run the diagnoser
 Open `notebooks/diagnose.ipynb` in Colab with a T4 GPU and run all cells. Locally, with Ollama
@@ -142,4 +152,13 @@ stored here.
   Rows and summaries: `results/repair/qwen3-8b_20261106-0703/` (v2 and v3 in the `*_v2` and
   `*_v3` folders).
   Details: [docs/prompt_log.md](docs/prompt_log.md).
+
+- Held-out worker run (Colab T4, 2026-11-17, frozen worker, temperature 0): 50 of 180 questions
+  failed (27.8%: 36 wrong value, 9 step limit, 5 bad format). These 50 failures are the
+  evaluation set. Summary: `results/heldout/qwen3-8b_heldout/summary.json`.
+- Baselines with the same format check as the repair method (dev, 2026-11-17): one-attempt
+  recovery rises from 3/19 to 6/19 for restart, 4/19 to 8/19 for error-only, and 7/19 to 9/19 for
+  teacher-restart (qwen3:14b from scratch, 5.8k tokens per attempt), level with the repair
+  method's 9/19. Details: `results/baselines/qwen3-8b_20261106-0703/README.md`.
+
 
