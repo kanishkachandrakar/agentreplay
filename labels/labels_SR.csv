@@ -1,0 +1,6 @@
+task_id,labeler,faulty_step,category,confidence,ambiguous_reason,notes,minutes
+759,SR,1,data_handling,sure,,Incorrect data selection: uses obs_value (Celsius) instead of TMAX_F; fix: calculate on TMAX_F,
+649,SR,2,method,sure,,Incorrect calculation of the standard deviation,
+252,SR,2,method,sure,,Skewness calculated on a group of values rather than a single value; never corrected in later steps,
+643,SR,2,code_error,sure,,"Step 2 is a code block written only to format the answer and never adds the brackets, for all four values, e.g. @max_volume478003 instead of @max_volume[478003]",
+419,SR,3,method,sure,,"Constraint mistake: wrong analysis method, since weekday and weekend counts can be disproportionate",
