@@ -124,7 +124,11 @@ def diagnosis_step(traces, teacher, prompt):
     return step
 
 
-def repair_step(traces, teacher, diagnoses, format_check=True):
+def repair_step(traces, teacher, diagnoses, format_check=True, mode="oracle"):
+    """The repair phase for one task; also attempt 1 of the LangGraph loop (agentreplay/graph.py).
+
+    mode="harm" only changes the prompt wording (diagnose.py's harm mode); routing is the same.
+    """
     def step(task):
         trace = traces[task["id"]]
         # Deterministic override: if only the answer line is wrong (every value was printed),
@@ -134,10 +138,10 @@ def repair_step(traces, teacher, diagnoses, format_check=True):
         problems = decision["problems"]
         format_only = decision["route"] == "format_check"
         if format_only:
-            fix = repair(task, trace, final_diagnosis(problems), teacher, check_format=True)
+            fix = repair(task, trace, final_diagnosis(problems), teacher, check_format=True, mode=mode)
             route = "format_check"
         else:
-            fix = repair(task, trace, diagnoses[task["id"]], teacher, check_format=format_check)
+            fix = repair(task, trace, diagnoses[task["id"]], teacher, check_format=format_check, mode=mode)
             route = "diagnosis"
         return {"fix": fix, "route": route, "format_problems_before": problems, "format_only": format_only,
                 "log": f"{fix['kind']} (via {route})"}

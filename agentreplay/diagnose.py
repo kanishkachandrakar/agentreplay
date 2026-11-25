@@ -10,6 +10,11 @@ human labels (RQ2) and fed straight to replay:
 The teacher sees the task and the steps, never gold answers or the scorer's per-answer
 results. The one oracle signal it gets is "this run's final answer was marked incorrect",
 the same signal the baselines get.
+
+Two modes. "oracle" (the default) uses the frozen v3 prompts above unchanged. "harm" runs on
+every trace, correct or failed, so its prompts are the same prompts with neutral wording
+("this run's answer has not been checked") and allow NONE with category "correct"; see the
+harm-mode section below.
 """
 import json
 import re
@@ -63,18 +68,23 @@ def estimate_tokens(text):
     return int(len(text) / CHARS_PER_TOKEN)
 
 
-def render_trace(task, trace, max_output_chars=800, max_error_chars=400, max_tokens=MAX_TRACE_TOKENS):
+def render_trace(task, trace, max_output_chars=800, max_error_chars=400, max_tokens=MAX_TRACE_TOKENS,
+                 mode="oracle"):
     """Compact text view of a failed run for the teacher.
 
     Built field by field from the task's question/constraints/format and each step, so gold
     answers and the scorer's fields (correct, per_answer, predicted, failure_type) cannot leak.
     Long traces get smaller output/error caps until they fit the token budget.
+    mode="harm" ends with the neutral line instead of "marked incorrect".
     """
     text = _render(task, trace, max_output_chars, max_error_chars)
     while estimate_tokens(text) > max_tokens and max(max_output_chars, max_error_chars) > MIN_CAP:
         max_output_chars = max(MIN_CAP, max_output_chars // 2)
         max_error_chars = max(MIN_CAP, max_error_chars // 2)
         text = _render(task, trace, max_output_chars, max_error_chars)
+    if _check_mode(mode) == "harm":
+        assert text.endswith(ORACLE_LINE)
+        text = text[: -len(ORACLE_LINE)] + NEUTRAL_LINE
     return text
 
 
@@ -148,11 +158,14 @@ RETRY = ("That reply could not be used: {why}. Reply again with only the JSON ob
          "with faulty_step from 0 to {last_step}, \"FINAL\" or \"NONE\".")
 
 
-def diagnosis_messages(task, trace, prompt="forward"):
+def diagnosis_messages(task, trace, prompt="forward", mode="oracle"):
     if prompt not in PROMPTS:
         raise ValueError(f"Unknown prompt {prompt!r}; choose from {tuple(PROMPTS)}.")
-    user = PROMPTS[prompt].format(trace=render_trace(task, trace), last_step=len(trace["steps"]) - 1)
-    return [{"role": "system", "content": SYSTEM_DIAGNOSE}, {"role": "user", "content": user}]
+    harm = _check_mode(mode) == "harm"
+    template = (HARM_PROMPTS if harm else PROMPTS)[prompt]
+    user = template.format(trace=render_trace(task, trace, mode=mode), last_step=len(trace["steps"]) - 1)
+    system = HARM_SYSTEM_DIAGNOSE if harm else SYSTEM_DIAGNOSE
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
 # ---- parsing -----------------------------------------------------------------------------------
@@ -172,7 +185,7 @@ def find_json(text):
     return None
 
 
-def parse_diagnosis(text, n_steps):
+def parse_diagnosis(text, n_steps, categories=CATEGORIES):
     """Return (diagnosis dict, None) or (None, why it is invalid)."""
     obj = find_json(text)
     if obj is None:
@@ -187,8 +200,8 @@ def parse_diagnosis(text, n_steps):
     if isinstance(step, int) and not 0 <= step < n_steps:
         return None, f"step {step} does not exist (steps are 0 to {n_steps - 1})"
     category = str(obj.get("category", "")).strip().lower()
-    if category not in CATEGORIES:
-        return None, f"category {obj.get('category')!r} is not one of {', '.join(CATEGORIES)}"
+    if category not in categories:
+        return None, f"category {obj.get('category')!r} is not one of {', '.join(categories)}"
     return {"faulty_step": step, "category": category, "reason": str(obj.get("reason", "")).strip()}, None
 
 
@@ -220,23 +233,25 @@ class _Usage:
                 "llm_calls": self.calls, "context_overflow": self.overflow}
 
 
-def diagnose(task, trace, llm, prompt="forward"):
+def diagnose(task, trace, llm, prompt="forward", mode="oracle"):
     """Ask the teacher for the faulty step. Retries once on an unusable reply, then abstains.
 
     Abstaining means faulty_step=None (with category and reason None too).
+    mode="harm" uses the neutral prompts and also accepts category "correct" (with NONE).
     """
-    messages = diagnosis_messages(task, trace, prompt)
+    messages = diagnosis_messages(task, trace, prompt, mode)
+    categories = HARM_CATEGORIES if mode == "harm" else CATEGORIES
     n_steps = len(trace["steps"])
     usage = _Usage(llm)
     raw = usage.chat(messages)
-    result, why = parse_diagnosis(raw, n_steps)
+    result, why = parse_diagnosis(raw, n_steps, categories)
     if result is None:
         messages += [{"role": "assistant", "content": raw},
                      {"role": "user", "content": RETRY.format(why=why, last_step=n_steps - 1)}]
         raw = usage.chat(messages)
-        result, why = parse_diagnosis(raw, n_steps)
+        result, why = parse_diagnosis(raw, n_steps, categories)
     result = result or {"faulty_step": None, "category": None, "reason": None}
-    return {**result, "prompt": prompt, "prompt_version": PROMPT_VERSION, "model": llm.model,
+    return {**result, "prompt": prompt, "prompt_version": PROMPT_VERSION, "mode": mode, "model": llm.model,
             "raw": raw, "invalid": why, **usage.record()}
 
 
@@ -300,17 +315,85 @@ RETRY_FINAL_FORMAT = ("Your answer does not follow the required format: {problem
                       "line: FINAL ANSWER: followed by the answer in the format {format}")
 
 
-def repair_messages(task, trace, diagnosis):
+# ---- harm mode: the frozen prompts with neutral wording ----------------------------------------
+# Harm mode runs on every trace, correct or failed, so no prompt may say the run failed. Each
+# harm prompt is built from the frozen v3 prompt by swapping only the sentences below, so the two
+# modes differ in exactly these places. The frozen prompts themselves are never changed.
+
+MODES = ("oracle", "harm")
+HARM_PROMPT_VERSION = "harm-v1"
+ORACLE_LINE = "This run's final answer was marked incorrect."
+NEUTRAL_LINE = "This run's answer has not been checked."
+HARM_CATEGORIES = CATEGORIES + ("correct",)
+
+
+def _check_mode(mode):
+    if mode not in MODES:
+        raise ValueError(f"Unknown mode {mode!r}; choose from {MODES}.")
+    return mode
+
+
+def _swap(text, *pairs):
+    """Replace each `old` (which must occur exactly once) with `new`."""
+    for old, new in pairs:
+        if text.count(old) != 1:
+            raise ValueError(f"{old!r} occurs {text.count(old)} times in the frozen prompt, not once")
+        text = text.replace(old, new)
+    return text
+
+
+_HARM_RULES = (
+    ("  benchmark_issue).\n\nCounts as wrong:",
+     "  benchmark_issue), or the run is right: every step is right and the final answer answers the\n"
+     "  question in the required format (category correct).\n\nCounts as wrong:"),
+    ('- benchmark_issue: the question is ambiguous or unanswerable as asked (use "NONE")',
+     '- benchmark_issue: the question is ambiguous or unanswerable as asked (use "NONE")\n'
+     '- correct: the run is right and there is nothing to fix (use "NONE")'),
+)
+HARM_SYSTEM_DIAGNOSE = _swap(SYSTEM_DIAGNOSE, ("You review failed runs of", "You review runs of"))
+HARM_PROMPT_FORWARD = _swap(
+    PROMPT_FORWARD,
+    ("Here is a failed run.", "Here is a run."),
+    ("Find the faulty step. Read", "Decide whether the run has a faulty step. Read"),
+    ("independent mistakes, name the earlier one.\n",
+     "independent mistakes, name the earlier one. If no step is wrong and the final answer is\n"
+     "right, answer \"NONE\" with category correct.\n"),
+    *_HARM_RULES)
+HARM_PROMPT_BACKWARD = _swap(
+    PROMPT_BACKWARD,
+    ("Here is a failed run.", "Here is a run."),
+    ("Find the faulty step by working backwards. Start from the final answer, which is wrong: decide\n"
+     "which value in it is wrong",
+     "Decide whether the run has a faulty step by working backwards. Start from the final answer:\n"
+     "decide whether a value in it is wrong, and which"),
+    ('"FINAL".\n\nHow to label:',
+     '"FINAL". If no value is wrong and the final answer is right, answer "NONE" with category\n'
+     'correct.\n\nHow to label:'),
+    *_HARM_RULES)
+HARM_PROMPTS = {"forward": HARM_PROMPT_FORWARD, "backward": HARM_PROMPT_BACKWARD}
+HARM_SYSTEM_REPAIR = _swap(SYSTEM_REPAIR, ("You fix failed runs of", "You repair runs of"))
+HARM_REPAIR_CODE_PROMPT = _swap(REPAIR_CODE_PROMPT, ("Here is a failed run.", "Here is a run."))
+HARM_REPAIR_FINAL_PROMPT = _swap(REPAIR_FINAL_PROMPT, ("Here is a failed run.", "Here is a run."))
+
+
+def repair_messages(task, trace, diagnosis, mode="oracle", note=None):
+    """The repair prompt. `note` (e.g. how a previous repair attempt ended) is appended to it."""
     k = diagnosis["faulty_step"]
-    view = render_trace(task, trace)
+    harm = _check_mode(mode) == "harm"
+    view = render_trace(task, trace, mode=mode)
     if k == "FINAL":
-        user = REPAIR_FINAL_PROMPT.format(trace=view, category=diagnosis.get("category"),
-                                          reason=diagnosis.get("reason"), format=task["format"])
+        template = HARM_REPAIR_FINAL_PROMPT if harm else REPAIR_FINAL_PROMPT
+        user = template.format(trace=view, category=diagnosis.get("category"),
+                               reason=diagnosis.get("reason"), format=task["format"])
     else:
         namespace = NAMESPACE_FIRST if k == 0 else NAMESPACE_AFTER.format(prev=k - 1)
-        user = REPAIR_CODE_PROMPT.format(trace=view, k=k, category=diagnosis.get("category"),
-                                         reason=diagnosis.get("reason"), namespace=namespace)
-    return [{"role": "system", "content": SYSTEM_REPAIR}, {"role": "user", "content": user}]
+        template = HARM_REPAIR_CODE_PROMPT if harm else REPAIR_CODE_PROMPT
+        user = template.format(trace=view, k=k, category=diagnosis.get("category"),
+                               reason=diagnosis.get("reason"), namespace=namespace)
+    if note:
+        user += "\n\n" + note
+    system = HARM_SYSTEM_REPAIR if harm else SYSTEM_REPAIR
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
 def extract_code(text):
@@ -349,7 +432,7 @@ def _judge_final(raw, task, check_format):
     return answer, None, None
 
 
-def repair(task, trace, diagnosis, llm, check_format=True):
+def repair(task, trace, diagnosis, llm, check_format=True, mode="oracle", note=None):
     """Turn a diagnosis into a repair that replay() accepts.
 
     Returns one of
@@ -362,6 +445,7 @@ def repair(task, trace, diagnosis, llm, check_format=True):
     code is a no-op (only comments or print() calls differ from step k), or if the answer fails
     the format check (check_format=False turns that check off). After the retry, no code or a
     second no-op abstains; an answer that still fails the format check is kept (format_ok False).
+    mode and note go to repair_messages() (harm-mode wording; a note appended to the prompt).
     """
     k = diagnosis.get("faulty_step")
     usage = _Usage(llm)
@@ -379,7 +463,7 @@ def repair(task, trace, diagnosis, llm, check_format=True):
         def judge(raw):
             return _judge_code(raw, trace["steps"][k]["code"], task, k)
 
-    messages = repair_messages(task, trace, diagnosis)
+    messages = repair_messages(task, trace, diagnosis, mode, note)
     raw = usage.chat(messages)
     value, problem, retry = judge(raw)
     seen = {problem}
