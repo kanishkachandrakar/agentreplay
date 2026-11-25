@@ -44,7 +44,7 @@ We assume:
 - [x] Baselines: restart, error-only repair, teacher-restart; format check on baseline outputs
 - [x] Diagnoser (forward / backward prompt) → repair → replay, single attempt
 - [x] Held-out worker run (180 questions)
-- [ ] LangGraph loop: diagnose (3-agent voting) → repair → replay → check
+- [x] LangGraph loop: diagnose (3-agent voting) → repair → replay → check (voting rule: in progress)
 - [ ] Evaluation and demo
 
 How we address the TA's proposal feedback: [docs/ta_feedback.md](docs/ta_feedback.md).
@@ -54,9 +54,11 @@ How we address the TA's proposal feedback: [docs/ta_feedback.md](docs/ta_feedbac
 agentreplay/   data.py (DABench + splits), agent.py (worker + traces),
                executor.py (sandboxed steps), scoring.py (closed-form scoring),
                replay.py (replay from a repaired step), baselines.py (restart, error-only, teacher-restart), diagnose.py (find the faulty step, repair it),
-               checks.py (no-op, whole-task and answer-format checks)
+               checks.py (no-op, whole-task and answer-format checks),
+               voting.py (2-of-3 vote), graph.py (the LangGraph repair loop)
 scripts/       run_pilot.py, run_baselines.py, run_repair.py, inspect_repair.py,
-               show_trace.py, agreement.py, localization.py, format_check_baselines.py
+               show_trace.py, agreement.py, localization.py, format_check_baselines.py,
+               run_graph.py
 notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb, heldout_and_teacher.ipynb (Colab)
 docs/          labeling_guide.md, label_sheet_template.csv, ta_feedback.md,
                prompt_log.md (prompt versions and dev results)
@@ -122,6 +124,60 @@ d["repaired_answer"]  # the FINAL-repaired answer, or None
 `trace` supplies the printed outputs; `final_answer` is the answer checked (it need not be
 `trace["final_answer"]`). No gold is used. To score a repaired answer, replay it with
 `replay(task, trace, None, repaired_answer=d["repaired_answer"])` and score the result.
+
+## Run the loop
+The repair loop is a LangGraph `StateGraph` ([agentreplay/graph.py](agentreplay/graph.py)):
+
+```mermaid
+flowchart LR
+    S([start]) --> D[diagnose<br/>14B forward, 14B backward, 8B forward]
+    D --> V[vote<br/>2 of 3 agree on faulty_step]
+    V -- abstain --> E([end])
+    V -- step or FINAL --> R[repair<br/>teacher rewrites the voted step]
+    R --> P[replay<br/>frozen 8B worker, temperature 0]
+    P --> C[check<br/>format check + scorer, no LLM]
+    C -- recovered --> E
+    C -- format fix due --> R
+    C -- "attempt < cap" --> R
+    C -- cap reached --> E
+```
+
+- **Attempt 1** is the current single-attempt repair: the teacher at temperature 0 and the v3
+  format-check routing (a format-only failure goes to the FINAL repair). A code repair whose
+  replayed answer breaks the format gets one FINAL repair in the same attempt.
+- **Attempts 2–3** re-repair the same voted step with the teacher at temperature 0.7 (seed =
+  attempt number), told the failed replay's final answer and last error.
+- **oracle** mode runs on scorer-marked failures with the frozen prompts ("marked incorrect");
+  the scorer ends the loop when a replay is correct. **harm** mode runs on every trace, correct
+  or failed, with neutral wording ("this run's answer has not been checked"); diagnosers may
+  answer `NONE`, a repair runs only if the vote names a step or FINAL, and the scorer is used
+  only afterwards to count wrong→right fixes and right→wrong breaks. Gold answers are never
+  shown to a model.
+
+`vote()` comes from [agentreplay/voting.py](agentreplay/voting.py); the runner stops at once if it
+is not implemented yet. With Ollama running, `qwen3:14b` and the frozen `qwen3:8b` pulled:
+```
+python -m scripts.run_graph --mode oracle --attempt_cap 1 --traces_dir <folder with the pilot's trace_<id>.json files>
+python -m scripts.run_graph --mode oracle --attempt_cap 3 --traces_dir <...>
+python -m scripts.run_graph --mode harm --attempt_cap 1 --traces_dir <...>
+python -m scripts.run_graph --split heldout --mode oracle --attempt_cap 1 --traces_dir <held-out traces>
+```
+`--attempt_cap 1` gives the primary metric, `3` the upper bound. `--split` defaults to dev; the
+held-out split runs only with an explicit `--split heldout`. The runner calls the graph's node
+functions phase by phase across tasks (each diagnoser on every task, every vote, then every
+repair, replay and check of an attempt), so the T4 never swaps models per task; a test checks
+that this gives the same results as the graph. Output goes to
+`results/graph/<split>_<mode>_cap<k>/`: `states/task_<id>.json` (saved after every node;
+re-running the command resumes), `outcomes.jsonl` and `summary.json`.
+
+One task through the graph (the demo):
+```python
+from agentreplay import graph as g
+models = g.Models(diagnosers=[(teacher, "forward"), (teacher, "backward"), (worker_as_diagnoser, "forward")],
+                  teacher=lambda attempt: g.teacher_llm("qwen3:14b", attempt), worker=worker)
+state = g.run_task(task, trace, models, mode="oracle", attempt_cap=3)
+state["status"], g.outcome(state)
+```
 
 ## Data
 DABench is downloaded at runtime from the InfiAgent repository (Apache-2.0) and is not
