@@ -61,7 +61,7 @@ scripts/       run_pilot.py, run_baselines.py, run_repair.py, inspect_repair.py,
                run_graph.py
 notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb, heldout_and_teacher.ipynb (Colab)
 docs/          labeling_guide.md, label_sheet_template.csv, ta_feedback.md,
-               prompt_log.md (prompt versions and dev results)
+               prompt_log.md (prompt versions and dev results), demo_latency.md (laptop timings)
 tests/         unit tests, no GPU needed (python -m pytest tests -q)
 results/       run outputs (traces are git-ignored; summaries are committed)
 CHANGES.md     deviations from the proposal, with reasons
