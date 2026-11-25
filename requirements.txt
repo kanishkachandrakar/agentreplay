@@ -7,3 +7,5 @@ statsmodels
 matplotlib
 requests
 pytest
+# the repair loop (agentreplay/graph.py); exact pin, released 2026-11-05
+langgraph==1.2.20
