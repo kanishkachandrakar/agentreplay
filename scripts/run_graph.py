@@ -1,0 +1,260 @@
+"""The LangGraph repair loop over a whole split, phase by phase (evaluation on a T4).
+
+Usage (from the repo root, with Ollama running, qwen3:14b and the frozen qwen3:8b pulled):
+    python -m scripts.run_graph --mode oracle --attempt_cap 1 --traces_dir <pilot traces>
+    python -m scripts.run_graph --mode harm --attempt_cap 3 --traces_dir <pilot traces>
+    python -m scripts.run_graph --split heldout --mode oracle --attempt_cap 1 --traces_dir <held-out traces>
+
+--split defaults to dev; the held-out split only runs with an explicit --split heldout.
+oracle mode runs on the run's scorer-marked failures, harm mode on every task.
+--attempt_cap 1 gives the primary metric, 3 the upper bound.
+
+The control flow is agentreplay/graph.py's (the same node functions and the same routing), but
+run across tasks one phase at a time so Ollama does not swap models per task: diagnoser 1 on
+every task, then diagnoser 2, then diagnoser 3, then every vote, then every repair, every
+replay and every check of an attempt, and so on until every task reaches the end.
+Each task's state is saved to <out>/states/task_<id>.json after every node, so re-running the
+same command resumes; a harness error leaves the task where it was, to retry on the next run.
+At the end: <out>/outcomes.jsonl (one row per finished task) and <out>/summary.json.
+"""
+import argparse
+import collections
+import json
+import os
+
+from agentreplay import data, graph as g
+from agentreplay.agent import OllamaLLM
+from agentreplay.baselines import FROZEN_TEACHER, FROZEN_WORKER, check_model
+from agentreplay.diagnose import HARM_PROMPT_VERSION, PROMPT_VERSION
+from scripts.run_baselines import PILOT_DIR, load_failed_traces
+from scripts.run_pilot import write_json
+
+RUNS = {"dev": PILOT_DIR, "heldout": os.path.join("results", "heldout", "qwen3-8b_heldout")}
+DIAGNOSERS = (("qwen3:14b", "forward"), ("qwen3:14b", "backward"), ("qwen3:8b", "forward"))
+PHASES = ("vote", "repair", "replay", "check")
+CONFIG_KEYS = ("mode", "attempt_cap", "split", "prompt_version", "diagnosers", "teacher_model", "worker_model",
+               "max_steps")
+NOT_SAVED = ("task", "trace")  # reattached from the inputs on resume
+
+
+class Stop(Exception):
+    pass
+
+
+def select_tasks(summary, questions, split, mode):
+    """The run's tasks, in run order: failures only (oracle) or all (harm). Refuses other splits."""
+    by_id = {q["id"]: q for q in questions}
+    tasks = []
+    for t in summary["per_task"]:
+        q = by_id[t["task_id"]]
+        if data.split_of(q["file_name"]) != split:
+            raise ValueError(f"Task {q['id']} is not in the {split} split.")
+        if mode == "harm" or not t["correct"]:
+            tasks.append(q)
+    return tasks
+
+
+def check_config(out_dir, config):
+    path = os.path.join(out_dir, "run_config.json")
+    if os.path.exists(path):
+        with open(path) as f:
+            old = json.load(f)
+        diff = {k: (old.get(k), config.get(k)) for k in CONFIG_KEYS if old.get(k) != config.get(k)}
+        if diff:
+            raise SystemExit(f"{out_dir} was made with different settings {diff}; use another --out.")
+    else:
+        write_json(path, config)
+
+
+def _state_path(out_dir, tid):
+    return os.path.join(out_dir, "states", f"task_{tid}.json")
+
+
+def load_state(out_dir, task, trace, mode, attempt_cap, n_diagnosers):
+    path = _state_path(out_dir, task["id"])
+    if os.path.exists(path):
+        with open(path) as f:
+            state = json.load(f)
+    else:
+        state = {**g.initial_state(task, trace, mode, attempt_cap, n_diagnosers), "next": "diagnose"}
+    state.update(task=task, trace=trace)
+    return state
+
+
+def save_state(out_dir, state):
+    write_json(_state_path(out_dir, state["task"]["id"]), {k: v for k, v in state.items() if k not in NOT_SAVED})
+
+
+def run_batch(tasks, traces, models, mode, attempt_cap, out_dir, log=print, max_errors_in_a_row=3):
+    """Every task through the loop, phase by phase. Returns {task id: state}."""
+    os.makedirs(os.path.join(out_dir, "states"), exist_ok=True)
+    n_diag = len(models.diagnosers)
+    states = {t["id"]: load_state(out_dir, t, traces[t["id"]], mode, attempt_cap, n_diag) for t in tasks}
+    order = [t["id"] for t in tasks]
+    skipped, errors = set(), [0]
+
+    def apply(label, tid, fn, node=None):
+        state = states[tid]
+        try:
+            update = fn(state)
+        except Exception as e:  # keep going; the task is retried on the next run
+            skipped.add(tid)
+            errors[0] += 1
+            log(f"  {label} task {tid}: harness error {e!r}")
+            if errors[0] >= max_errors_in_a_row:
+                raise Stop(f"{errors[0]} harness errors in a row (is Ollama still running?). "
+                           "Fix it and rerun the same command to resume.")
+            return
+        errors[0] = 0
+        state.update(update)
+        if node is not None:
+            state["next"] = g.next_node(node, state)
+        save_state(out_dir, state)
+
+    try:
+        for i, (llm, prompt) in enumerate(models.diagnosers):
+            todo = [t for t in order if states[t]["next"] == "diagnose" and states[t]["diagnoses"][i] is None
+                    and t not in skipped]
+            log(f"diagnose {i + 1}/{n_diag} ({llm.model}, {prompt}): {len(todo)} to run")
+            for tid in todo:
+                apply(f"diagnose {i + 1}", tid, lambda s, i=i: g.diagnose_one(s, i, models))
+        for tid in order:
+            s = states[tid]
+            if s["next"] == "diagnose" and all(d is not None for d in s["diagnoses"]):
+                s["next"] = g.next_node("diagnose", s)
+                save_state(out_dir, s)
+
+        while True:
+            ran = False
+            for node in PHASES:
+                todo = [t for t in order if states[t]["next"] == node and t not in skipped]
+                if not todo:
+                    continue
+                kinds = collections.Counter(
+                    "format fix" if states[t]["format_fix_pending"] else f"attempt {states[t]['attempt']}"
+                    for t in todo) if node != "vote" else {}
+                log(f"{node}: {len(todo)} tasks" + (f" ({dict(sorted(kinds.items()))})" if kinds else ""))
+                for tid in todo:
+                    apply(node, tid, lambda s, node=node: g.NODES[node](s, models), node)
+                ran = True
+            if not ran:
+                break
+    except Stop as e:
+        log(f"Stopping: {e}")
+
+    left = [t for t in order if states[t]["next"] != g.END]
+    if left:
+        log(f"{len(left)} tasks not finished (rerun the same command to resume): {left}")
+    return states
+
+
+def summarize(rows, mode):
+    n = len(rows)
+    mean = (lambda xs: round(sum(xs) / len(xs), 3) if xs else None)
+    out = {"n_tasks": n, "mode": mode, "statuses": dict(collections.Counter(r["status"] for r in rows)),
+           "abstention_rate": mean([r["status"] == "abstained" for r in rows]),
+           "repaired": sum(r["repaired"] for r in rows),
+           "mean_attempts": mean([r["n_attempts"] for r in rows]),
+           "mean_tokens": {k: mean([r["tokens"][k] for r in rows]) for k in ("diagnosis", "repair", "replay", "total")}}
+    if mode == "oracle":
+        at = collections.Counter(r["recovered_at_attempt"] for r in rows if r["recovered"])
+        rec = [r for r in rows if r["recovered"]]
+        out.update({
+            "recovered": len(rec), "recovery": mean([r["recovered"] for r in rows]),
+            "recovered_by_attempt_1": at[1],  # the primary metric (equals recovered when attempt_cap is 1)
+            "recovered_at_attempt": {str(k): at[k] for k in sorted(at)},
+            "recovered_by_code_repair": sum(r["bucket"] == "code" for r in rec),
+            "recovered_by_final_answer_repair": sum(r["bucket"] == "final_answer" for r in rec),
+            "recovered_task_ids": sorted(r["task_id"] for r in rec)})
+    else:
+        eff = collections.Counter(r["effect"] for r in rows)
+        out.update({
+            "correct_before": sum(r["correct_before"] for r in rows),
+            "correct_after": sum(r["correct_after"] for r in rows),
+            "fixed": eff["fixed"], "broken": eff["broken"], "unchanged": eff["unchanged"],
+            "net": eff["fixed"] - eff["broken"],
+            "repaired_correct_runs": sum(r["repaired"] and r["correct_before"] for r in rows),
+            "repaired_failed_runs": sum(r["repaired"] and not r["correct_before"] for r in rows),
+            "fixed_task_ids": sorted(r["task_id"] for r in rows if r["effect"] == "fixed"),
+            "broken_task_ids": sorted(r["task_id"] for r in rows if r["effect"] == "broken")})
+    return out
+
+
+def write_results(tasks, states, mode, out_dir):
+    """outcomes.jsonl and summary.json over the finished tasks. Harm mode is scored here, after the loop."""
+    rows = []
+    for t in tasks:
+        s = states[t["id"]]
+        if s["next"] != g.END:
+            continue
+        row = g.outcome(s)
+        if mode == "harm":
+            row.update(g.harm_effect(t, s))
+        rows.append(row)
+    with open(os.path.join(out_dir, "outcomes.jsonl"), "w") as f:
+        f.writelines(json.dumps(r) + "\n" for r in rows)
+    summary = {**summarize(rows, mode), "n_planned": len(tasks),
+               "prompt_version": PROMPT_VERSION if mode == "oracle" else HARM_PROMPT_VERSION}
+    write_json(os.path.join(out_dir, "summary.json"), summary)
+    return rows, summary
+
+
+def vote_is_ready(vote):
+    try:
+        vote([{"faulty_step": 1}, {"faulty_step": 1}, {"faulty_step": 1}])
+    except NotImplementedError:
+        return False
+    return True
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--split", default="dev", choices=tuple(RUNS),
+                    help="dev (default) or heldout; held-out runs only when asked for explicitly")
+    ap.add_argument("--mode", default="oracle", choices=("oracle", "harm"))
+    ap.add_argument("--attempt_cap", type=int, default=1, choices=(1, 3), help="1: primary metric; 3: upper bound")
+    ap.add_argument("--run_dir", default=None, help="worker run with summary.json (default: the split's run)")
+    ap.add_argument("--traces_dir", default=None, help="folder with trace_<id>.json (default: run_dir)")
+    ap.add_argument("--out", default=None, help="default: results/graph/<split>_<mode>_cap<attempt_cap>")
+    ap.add_argument("--teacher_model", default=FROZEN_TEACHER["model"])
+    ap.add_argument("--worker_model", default=FROZEN_WORKER["model"])
+    ap.add_argument("--host", default="http://localhost:11434")
+    ap.add_argument("--max_steps", type=int, default=8)
+    ap.add_argument("--limit", type=int, default=None, help="only the first N tasks (smoke test)")
+    args = ap.parse_args()
+
+    if not vote_is_ready(g.Models.vote):
+        raise SystemExit("agentreplay/voting.py's vote() is not implemented yet; nothing was run.")
+    run_dir = args.run_dir or RUNS[args.split]
+    out = args.out or os.path.join("results", "graph", f"{args.split}_{args.mode}_cap{args.attempt_cap}")
+    t_digest, version = check_model(args.teacher_model, FROZEN_TEACHER["id"] if args.teacher_model == FROZEN_TEACHER["model"] else None, args.host)
+    w_digest, _ = check_model(args.worker_model, FROZEN_WORKER["id"], args.host)
+    print(f"Teacher {args.teacher_model} ID {t_digest[:12]}, worker {args.worker_model} ID {w_digest[:12]} "
+          f"(frozen), Ollama {version}, mode {args.mode}, attempt cap {args.attempt_cap}, split {args.split}")
+
+    with open(os.path.join(run_dir, "summary.json")) as f:
+        summary = json.load(f)
+    tasks = select_tasks(summary, data.load(data.download()), args.split, args.mode)
+    tasks = tasks[: args.limit] if args.limit else tasks
+    traces = load_failed_traces(args.traces_dir or run_dir, tasks, summary["report"]["model"])
+
+    os.makedirs(out, exist_ok=True)
+    check_config(out, {"mode": args.mode, "attempt_cap": args.attempt_cap, "split": args.split,
+                       "prompt_version": PROMPT_VERSION if args.mode == "oracle" else HARM_PROMPT_VERSION,
+                       "diagnosers": [list(d) for d in DIAGNOSERS], "teacher_model": args.teacher_model,
+                       "teacher_digest": t_digest, "worker_model": args.worker_model, "worker_digest": w_digest,
+                       "max_steps": args.max_steps, "ollama_version": version, "run_dir": run_dir})
+
+    llms = {m: OllamaLLM(model=m, host=args.host, num_ctx=g.TEACHER_CTX) for m, _ in DIAGNOSERS}
+    models = g.Models(diagnosers=[(llms[m], p) for m, p in DIAGNOSERS],
+                      teacher=lambda n: g.teacher_llm(args.teacher_model, n, args.host),
+                      worker=OllamaLLM(model=args.worker_model, host=args.host),  # temperature 0, seed 0
+                      max_steps=args.max_steps)
+    states = run_batch(tasks, traces, models, args.mode, args.attempt_cap, out)
+    _, result = write_results(tasks, states, args.mode, out)
+    print("\n" + json.dumps(result, indent=2))
+    print(f"Output: {out}")
+
+
+if __name__ == "__main__":
+    main()
