@@ -8,7 +8,8 @@ import re
 import pytest
 
 from agentreplay import graph as g
-from scripts.run_graph import check_config, run_batch, sample_harm_tasks, select_tasks, write_results
+from scripts.run_graph import (check_config, extend_config, extend_states, run_batch, sample_harm_tasks, select_tasks,
+                               write_results)
 from tests.test_diagnose import NoCalls, failed_trace, task  # noqa: F401  (fixture)
 from tests.test_graph import DIAG, DIAG_STEP1, FIX_RIGHT, FIX_WRONG, Worker, fake_vote
 
@@ -193,3 +194,49 @@ def test_resume_refuses_a_different_harm_sample(tmp_path):
     check_config(str(tmp_path), base)  # same settings resume
     with pytest.raises(SystemExit):
         check_config(str(tmp_path), {**base, "harm_seed": 1, "harm_sample_ids": [1, 3]})
+
+
+@pytest.mark.parametrize("mode", ["oracle", "harm"])
+def test_extending_a_cap1_run_equals_a_fresh_cap3_run(tasks, traces, tmp_path, mode):
+    fresh = run_batch(tasks, traces, scripted(), mode, 3, str(tmp_path / "cap3"), log=lambda *_: None)
+    run_batch(tasks, traces, scripted(), mode, 1, str(tmp_path / "cap1"), log=lambda *_: None)
+    out = str(tmp_path / "ext")
+    counts = extend_states(str(tmp_path / "cap1"), out, tasks, 3)
+    if mode == "oracle":  # A recovered at attempt 1, C abstained; B and D go on to attempt 2
+        assert counts == {"copied": 4, "continued": 2}
+    extended = run_batch(tasks, traces, scripted(), mode, 3, out, log=lambda *_: None)
+    assert {k: comparable(v) for k, v in extended.items()} == {k: comparable(v) for k, v in fresh.items()}
+
+
+def test_extending_makes_no_attempt_1_or_diagnosis_calls(tasks, traces, tmp_path):
+    run_batch(tasks, traces, scripted(), "oracle", 1, str(tmp_path / "cap1"), log=lambda *_: None)
+    extend_states(str(tmp_path / "cap1"), str(tmp_path / "ext"), tasks, 3)
+    lines = []
+    calls = []
+
+    class Recording(Teacher):
+        def __init__(self, attempt):
+            calls.append(attempt)
+            super().__init__(attempt)
+    models = g.Models(diagnosers=[(NoCalls(), "forward")] * 3, teacher=Recording, worker=Worker(), vote=fake_vote)
+    run_batch(tasks, traces, models, "oracle", 3, str(tmp_path / "ext"), log=lines.append)
+    assert not any(line.startswith(("diagnose", "vote")) and "0 to run" not in line for line in lines)
+    assert calls and set(calls) <= {2, 3}
+    # Resuming copies nothing again.
+    assert extend_states(str(tmp_path / "cap1"), str(tmp_path / "ext"), tasks, 3) == {"kept": 4}
+
+
+def test_extend_refuses_unfinished_or_mismatched_runs(tasks, traces, tmp_path):
+    src = tmp_path / "cap1"
+    run_batch(tasks, traces, scripted(Flaky(99)), "oracle", 1, str(src), log=lambda *_: None)
+    with pytest.raises(SystemExit, match="not finished"):
+        extend_states(str(src), str(tmp_path / "ext"), tasks, 3)
+    with pytest.raises(SystemExit, match="no run_config"):
+        extend_config(str(src), {})
+    base = {"mode": "oracle", "attempt_cap": 1, "split": "dev", "teacher_digest": "aaa", "ollama_version": "0.40.16"}
+    check_config(str(src), base)
+    assert extend_config(str(src), {**base, "attempt_cap": 3, "extend_from": str(src)}) == "0.40.16"
+    with pytest.raises(SystemExit, match="different settings"):
+        extend_config(str(src), {**base, "attempt_cap": 3, "teacher_digest": "bbb"})
+    with pytest.raises(SystemExit, match="no state for task"):
+        extend_states(str(tmp_path / "empty"), str(tmp_path / "ext2"), tasks, 3)

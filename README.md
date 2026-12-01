@@ -158,7 +158,7 @@ flowchart LR
 is not implemented yet. With Ollama running, `qwen3:14b` and the frozen `qwen3:8b` pulled:
 ```
 python -m scripts.run_graph --mode oracle --attempt_cap 1 --traces_dir <folder with the pilot's trace_<id>.json files>
-python -m scripts.run_graph --mode oracle --attempt_cap 3 --traces_dir <...>
+python -m scripts.run_graph --mode oracle --attempt_cap 3 --extend_from results/graph/dev_oracle_cap1 --traces_dir <...>
 python -m scripts.run_graph --mode harm --attempt_cap 1 --traces_dir <...>
 python -m scripts.run_graph --split heldout --mode oracle --attempt_cap 1 --traces_dir <held-out traces>
 python -m scripts.run_graph --split heldout --mode harm --attempt_cap 1 --harm_sample 50 --traces_dir <held-out traces>
@@ -171,7 +171,9 @@ that this gives the same results as the graph. Output goes to
 `results/graph/<split>_<mode>_cap<k>/`: `states/task_<id>.json` (saved after every node;
 re-running the command resumes), `outcomes.jsonl` and `summary.json`. `--harm_sample N` (harm mode only) runs every failed task plus N
 correct tasks drawn with a fixed seed (`--harm_seed`, default 0), into `..._cap<k>_sample<N>/`;
-the seed and the sampled IDs are saved in `run_config.json`.
+the seed and the sampled IDs are saved in `run_config.json`. `--extend_from <cap-1 folder>` (with `--attempt_cap 3`) reuses a finished cap-1
+run's attempt 1, which is at temperature 0, and runs attempts 2–3 only for the tasks it did not recover.
+The cap-1 folder must have the same settings and model IDs. It is recorded in `run_config.json`.
 
 One task through the graph (the demo):
 ```python

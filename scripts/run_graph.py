@@ -3,12 +3,17 @@
 Usage (from the repo root, with Ollama running, qwen3:14b and the frozen qwen3:8b pulled):
     python -m scripts.run_graph --mode oracle --attempt_cap 1 --traces_dir <pilot traces>
     python -m scripts.run_graph --mode harm --attempt_cap 3 --traces_dir <pilot traces>
+    python -m scripts.run_graph --mode oracle --attempt_cap 3 --extend_from results/graph/dev_oracle_cap1 --traces_dir <...>
     python -m scripts.run_graph --split heldout --mode oracle --attempt_cap 1 --traces_dir <held-out traces>
     python -m scripts.run_graph --split heldout --mode harm --attempt_cap 1 --harm_sample 50 --traces_dir <...>
 
 --split defaults to dev; the held-out split only runs with an explicit --split heldout.
 oracle mode runs on the run's scorer-marked failures, harm mode on every task.
 --attempt_cap 1 gives the primary metric, 3 the upper bound.
+--extend_from <cap-1 output> (with --attempt_cap 3) copies that run's finished states and runs only
+attempts 2-3 for the tasks attempt 1 did not end: attempt 1 is the teacher at temperature 0, so
+running it again would repeat the cap-1 run. The cap-1 run must have the same settings and
+model IDs; it is recorded as extend_from in run_config.json.
 --harm_sample N (harm mode only) runs every failed task plus N correct tasks drawn with a fixed
 seed (--harm_seed, default 0); the seed and the chosen IDs are recorded in run_config.json.
 
@@ -37,7 +42,10 @@ RUNS = {"dev": PILOT_DIR, "heldout": os.path.join("results", "heldout", "qwen3-8
 DIAGNOSERS = (("qwen3:14b", "forward"), ("qwen3:14b", "backward"), ("qwen3:8b", "forward"))
 PHASES = ("vote", "repair", "replay", "check")
 CONFIG_KEYS = ("mode", "attempt_cap", "split", "prompt_version", "diagnosers", "teacher_model", "worker_model",
-               "max_steps", "harm_sample", "harm_seed", "harm_sample_ids")
+               "max_steps", "harm_sample", "harm_seed", "harm_sample_ids", "extend_from")
+# A cap-1 run that a cap-3 run extends must agree on these (attempt_cap and extend_from aside).
+EXTEND_KEYS = ("mode", "split", "prompt_version", "diagnosers", "teacher_model", "teacher_digest", "worker_model",
+               "worker_digest", "max_steps", "harm_sample", "harm_seed", "harm_sample_ids")
 NOT_SAVED = ("task", "trace")  # reattached from the inputs on resume
 
 
@@ -101,6 +109,52 @@ def load_state(out_dir, task, trace, mode, attempt_cap, n_diagnosers):
 
 def save_state(out_dir, state):
     write_json(_state_path(out_dir, state["task"]["id"]), {k: v for k, v in state.items() if k not in NOT_SAVED})
+
+
+def extend_config(src_dir, config):
+    """Refuse a cap-1 run with other settings. Returns its Ollama version (warned about if it differs)."""
+    path = os.path.join(src_dir, "run_config.json")
+    if not os.path.exists(path):
+        raise SystemExit(f"--extend_from {src_dir}: no run_config.json there.")
+    with open(path) as f:
+        old = json.load(f)
+    if old.get("attempt_cap") != 1:
+        raise SystemExit(f"--extend_from {src_dir}: that run has attempt_cap {old.get('attempt_cap')}, not 1.")
+    diff = {k: (old.get(k), config.get(k)) for k in EXTEND_KEYS if old.get(k) != config.get(k)}
+    if diff:
+        raise SystemExit(f"--extend_from {src_dir} was made with different settings {diff}.")
+    return old.get("ollama_version")
+
+
+def extend_states(src_dir, out_dir, tasks, attempt_cap):
+    """Copy each task's finished cap-1 state into out_dir as the start of a cap-`attempt_cap` run.
+
+    A task attempt 1 did not end (status cap_reached) goes on to attempt 2 at the repair node,
+    exactly where the cap-`attempt_cap` graph would be after attempt 1's check. Recovered,
+    answered and abstained tasks are copied as finished. Tasks that already have a state in
+    out_dir (a resumed run) are left alone. Returns {"copied": n, "continued": n, "kept": n}.
+    """
+    counts = collections.Counter()
+    for t in tasks:
+        dst = _state_path(out_dir, t["id"])
+        if os.path.exists(dst):
+            counts["kept"] += 1
+            continue
+        src = _state_path(src_dir, t["id"])
+        if not os.path.exists(src):
+            raise SystemExit(f"--extend_from {src_dir}: no state for task {t['id']}; finish the cap-1 run first.")
+        with open(src) as f:
+            state = json.load(f)
+        if state.get("next") != g.END or state.get("attempt_cap") != 1:
+            raise SystemExit(f"--extend_from {src_dir}: task {t['id']} is not finished at attempt cap 1.")
+        state["attempt_cap"] = attempt_cap
+        if state["status"] == "cap_reached" and attempt_cap > state["attempt"]:
+            state.update(status="running", attempt=state["attempt"] + 1, next="repair")
+            counts["continued"] += 1
+        counts["copied"] += 1
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        write_json(dst, state)
+    return dict(counts)
 
 
 def run_batch(tasks, traces, models, mode, attempt_cap, out_dir, log=print, max_errors_in_a_row=3):
@@ -241,10 +295,14 @@ def main():
     ap.add_argument("--harm_sample", type=int, default=None,
                     help="harm mode only: every failed task plus N correct tasks drawn with --harm_seed")
     ap.add_argument("--harm_seed", type=int, default=0, help="seed for --harm_sample (default 0)")
+    ap.add_argument("--extend_from", default=None,
+                    help="with --attempt_cap 3: a finished cap-1 output folder; reuse its attempt 1, run attempts 2-3")
     ap.add_argument("--limit", type=int, default=None, help="only the first N tasks (smoke test)")
     args = ap.parse_args()
     if args.harm_sample is not None and args.mode != "harm":
         ap.error("--harm_sample is for --mode harm only")
+    if args.extend_from is not None and args.attempt_cap == 1:
+        ap.error("--extend_from is for --attempt_cap 3")
 
     if not vote_is_ready(g.Models.vote):
         raise SystemExit("agentreplay/voting.py's vote() is not implemented yet; nothing was run.")
@@ -268,13 +326,22 @@ def main():
     traces = load_failed_traces(args.traces_dir or run_dir, tasks, summary["report"]["model"])
 
     os.makedirs(out, exist_ok=True)
-    check_config(out, {"mode": args.mode, "attempt_cap": args.attempt_cap, "split": args.split,
-                       "prompt_version": PROMPT_VERSION if args.mode == "oracle" else HARM_PROMPT_VERSION,
-                       "diagnosers": [list(d) for d in DIAGNOSERS], "teacher_model": args.teacher_model,
-                       "teacher_digest": t_digest, "worker_model": args.worker_model, "worker_digest": w_digest,
-                       "max_steps": args.max_steps, "ollama_version": version, "run_dir": run_dir,
-                       "harm_sample": args.harm_sample, "harm_seed": args.harm_seed if harm_ids is not None else None,
-                       "harm_sample_ids": harm_ids})
+    config = {"mode": args.mode, "attempt_cap": args.attempt_cap, "split": args.split,
+              "prompt_version": PROMPT_VERSION if args.mode == "oracle" else HARM_PROMPT_VERSION,
+              "diagnosers": [list(d) for d in DIAGNOSERS], "teacher_model": args.teacher_model,
+              "teacher_digest": t_digest, "worker_model": args.worker_model, "worker_digest": w_digest,
+              "max_steps": args.max_steps, "ollama_version": version, "run_dir": run_dir,
+              "harm_sample": args.harm_sample, "harm_seed": args.harm_seed if harm_ids is not None else None,
+              "harm_sample_ids": harm_ids, "extend_from": args.extend_from}
+    if args.extend_from is not None:
+        src_version = extend_config(args.extend_from, config)
+        config["extend_from_ollama_version"] = src_version
+        if src_version != version:
+            print(f"Warning: {args.extend_from} ran on Ollama {src_version}, this run on {version}; "
+                  "attempt 1 comes from that run.")
+    check_config(out, config)
+    if args.extend_from is not None:
+        print(f"Extending {args.extend_from}: {extend_states(args.extend_from, out, tasks, args.attempt_cap)}")
 
     llms = {m: OllamaLLM(model=m, host=args.host, num_ctx=g.TEACHER_CTX) for m, _ in DIAGNOSERS}
     models = g.Models(diagnosers=[(llms[m], p) for m, p in DIAGNOSERS],
