@@ -34,6 +34,7 @@ diagnoses, all votes, then all repairs, all replays, all checks per attempt), so
 not swap models per task. Both follow SUCCESSOR and ROUTERS below.
 """
 import copy
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional, TypedDict
 
@@ -111,9 +112,10 @@ def initial_state(task, trace, mode="oracle", attempt_cap=1, n_diagnosers=3):
 def diagnose_one(state, i, models):
     """Diagnoser i on this task (the batch runner calls this one diagnoser at a time)."""
     llm, prompt = models.diagnosers[i]
+    t0 = time.time()
     d = diagnose(state["task"], state["trace"], llm, prompt, mode=state["mode"])
     diagnoses = list(state["diagnoses"])
-    diagnoses[i] = d
+    diagnoses[i] = {**d, "seconds": _since(t0)}
     return {"diagnoses": diagnoses}
 
 
@@ -143,6 +145,11 @@ def vote_node(state, models):
     repairs = decision is not None or (state["mode"] == "oracle" and route["route"] == "format_check")
     return {"vote": v, "target": target, "route": route, "attempt": 1 if repairs else 0,
             "status": "running" if repairs else "abstained"}
+
+
+def _since(t0):
+    """Wall-clock seconds since t0. A node's first call after Ollama swaps models includes the load."""
+    return round(time.time() - t0, 1)
 
 
 def previous_attempt_note(record, mode):
@@ -177,10 +184,12 @@ def repair_node(state, models):
     from scripts.run_repair import repair_step  # scripts imports agentreplay, so import it late
     task, trace, mode, n = state["task"], state["trace"], state["mode"], state["attempt"]
     teacher = models.teacher(n)
+    t0 = time.time()
     if state["format_fix_pending"]:
         cur = copy.deepcopy(state["current"])
-        cur["format_fix"] = repair(task, state["replayed"], final_diagnosis(cur["format_problems_after"]),
-                                   teacher, check_format=True, mode=mode)
+        fix = repair(task, state["replayed"], final_diagnosis(cur["format_problems_after"]),
+                     teacher, check_format=True, mode=mode)
+        cur["format_fix"] = {**fix, "seconds": _since(t0)}
         return {"current": cur}
     if n == 1:
         row = repair_step({task["id"]: trace}, teacher, {task["id"]: state["target"]}, True, mode)(task)
@@ -190,13 +199,18 @@ def repair_node(state, models):
         route = "diagnosis" if state["target"] else "format_check"
         note = previous_attempt_note(state["attempts"][-1], mode)
         fix = repair(task, trace, target, teacher, check_format=True, mode=mode, note=note)
+    fix = {**fix, "seconds": _since(t0)}
     return {"current": {"attempt": n, "route": route, "fix": fix, "note": note}, "replayed": None}
 
 
-def _replay_info(new, counter):
+def _replay_info(new, counter, code_repair, seconds):
+    """tool_calls: code steps this replay executed (the re-run prefix, the repaired step and the
+    worker's new steps), as the baselines count a fresh run's. A final-answer repair runs nothing."""
+    tool_calls = sum(s.get("code") is not None for s in new["steps"]) if code_repair else 0
     return {"final_answer": new["final_answer"], "stop_reason": new["stop_reason"], "steps": len(new["steps"]),
             "prefix_mismatches": new.get("prefix_mismatches", []),
-            "tokens": counter.prompt_tokens + counter.completion_tokens, "llm_calls": counter.calls}
+            "tokens": counter.prompt_tokens + counter.completion_tokens, "llm_calls": counter.calls,
+            "tool_calls": tool_calls, "seconds": seconds}
 
 
 def replay_node(state, models):
@@ -209,8 +223,9 @@ def replay_node(state, models):
         return {"current": cur, "replayed": state["replayed"] if pending else None}
     base = state["replayed"] if pending else state["trace"]
     counter = CountingLLM(models.worker)
+    t0 = time.time()
     new = replay(task, base, fix.get("step"), counter, max_steps=models.max_steps, **replay_kwargs(fix))
-    cur[key] = _replay_info(new, counter)
+    cur[key] = _replay_info(new, counter, fix["kind"] == "code", _since(t0))
     return {"current": cur, "replayed": new}
 
 
@@ -313,19 +328,44 @@ def harm_effect(task, state):
     return {"correct_before": before, "correct_after": after, "effect": effect}
 
 
+def _cost(diags, attempts):
+    """Per-task tokens, LLM calls and wall-clock seconds by phase, and the worker's tool calls.
+
+    seconds is the sum of the model-calling nodes' times (the check node makes no model calls).
+    It is None where a record has no time (states saved before seconds were recorded).
+    """
+    tokens = {"diagnosis": 0, "repair": 0, "replay": 0}
+    calls = dict(tokens)
+    seconds = {k: 0.0 for k in tokens}
+    tool_calls = 0
+
+    def add(phase, rec, n_tokens):
+        tokens[phase] += n_tokens
+        calls[phase] += rec.get("llm_calls", 0)
+        secs = rec.get("seconds")
+        seconds[phase] = None if secs is None or seconds[phase] is None else round(seconds[phase] + secs, 1)
+
+    for d in diags:
+        add("diagnosis", d, d["prompt_tokens"] + d["completion_tokens"])
+    for a in attempts:
+        for key in ("fix", "format_fix"):
+            if a.get(key):
+                add("repair", a[key], a[key]["prompt_tokens"] + a[key]["completion_tokens"])
+        for key in ("replay", "format_replay"):
+            if a.get(key):
+                add("replay", a[key], a[key]["tokens"])
+                tool_calls += a[key].get("tool_calls", 0)
+    for d in (tokens, calls, seconds):
+        vals = list(d.values())
+        d["total"] = None if None in vals else round(sum(vals), 1) if d is seconds else sum(vals)
+    return tokens, calls, seconds, tool_calls
+
+
 def outcome(state):
     """One summary row per task (no traces)."""
     attempts = state.get("attempts") or []
     diags = [d for d in state["diagnoses"] if d]
-    tokens = {"diagnosis": sum(d["prompt_tokens"] + d["completion_tokens"] for d in diags), "repair": 0, "replay": 0}
-    for a in attempts:
-        for key in ("fix", "format_fix"):
-            if a.get(key):
-                tokens["repair"] += a[key]["prompt_tokens"] + a[key]["completion_tokens"]
-        for key in ("replay", "format_replay"):
-            if a.get(key):
-                tokens["replay"] += a[key]["tokens"]
-    tokens["total"] = sum(tokens.values())
+    tokens, calls, seconds, tool_calls = _cost(diags, attempts)
     last = attempts[-1] if attempts else {}
     row = {"task_id": state["task"]["id"], "level": state["task"].get("level"), "mode": state["mode"],
            "attempt_cap": state["attempt_cap"], "status": state["status"],
@@ -333,7 +373,8 @@ def outcome(state):
            "faulty_steps": [d["faulty_step"] for d in diags], "vote": state["vote"],
            "decision": (state["vote"] or {}).get("decision"), "repaired": bool(attempts),
            "n_attempts": len(attempts), "final_answer": final_answer(state), "bucket": last.get("bucket"),
-           "routes": [a["route"] for a in attempts], "tokens": tokens}
+           "routes": [a["route"] for a in attempts], "tokens": tokens, "llm_calls": calls,
+           "seconds": seconds, "tool_calls": tool_calls}
     if state["mode"] == "oracle":
         row["recovered"] = state["status"] == "recovered"
         row["recovered_at_attempt"] = next((a["attempt"] for a in attempts if a.get("correct")), None)

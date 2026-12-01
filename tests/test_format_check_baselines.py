@@ -144,3 +144,15 @@ def test_missing_trace_stops_with_a_clear_message(task, tmp_path):
     (tmp_path / "restart" / "trace_1_a1.json").unlink()
     with pytest.raises(FileNotFoundError, match="Drive copy"):
         run_checks("restart", str(tmp_path), {1: task}, NoCalls(), log=lambda *_: None)
+
+
+def test_teacher_seconds_are_added_to_the_attempt_with_format_check():
+    attempts = [{"task_id": 1, "attempt": 1, "correct": False, "tokens": 100, "completion_tokens": 10,
+                 "llm_calls": 2, "seconds": 30.0, "harness_error": None},
+                {"task_id": 2, "attempt": 1, "correct": False, "tokens": 100, "completion_tokens": 10,
+                 "llm_calls": 2, "seconds": 20.0, "harness_error": None}]
+    checks = [{"task_id": 1, "attempt": 1, "teacher_prompt_tokens": 50, "teacher_completion_tokens": 5,
+               "teacher_calls": 1, "teacher_seconds": 4.5, "correct_after": True, "harness_error": None},
+              {"task_id": 2, "attempt": 1, "teacher_calls": 0, "correct_after": False, "harness_error": None}]
+    rows, _ = with_format_check(attempts, checks)
+    assert [(r["seconds"], r["llm_calls"], r["correct"]) for r in rows] == [(34.5, 3, True), (20.0, 2, False)]

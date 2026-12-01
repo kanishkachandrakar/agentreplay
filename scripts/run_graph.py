@@ -220,6 +220,9 @@ def run_batch(tasks, traces, models, mode, attempt_cap, out_dir, log=print, max_
     return states
 
 
+PHASE_KEYS = ("diagnosis", "repair", "replay", "total")
+
+
 def summarize(rows, mode):
     n = len(rows)
     mean = (lambda xs: round(sum(xs) / len(xs), 3) if xs else None)
@@ -227,7 +230,12 @@ def summarize(rows, mode):
            "abstention_rate": mean([r["status"] == "abstained" for r in rows]),
            "repaired": sum(r["repaired"] for r in rows),
            "mean_attempts": mean([r["n_attempts"] for r in rows]),
-           "mean_tokens": {k: mean([r["tokens"][k] for r in rows]) for k in ("diagnosis", "repair", "replay", "total")}}
+           "mean_tokens": {k: mean([r["tokens"][k] for r in rows]) for k in PHASE_KEYS},
+           "mean_llm_calls": {k: mean([r["llm_calls"][k] for r in rows if "llm_calls" in r]) for k in PHASE_KEYS},
+           # per-task wall clock: the model-calling nodes' times; tasks without times are left out
+           "mean_seconds": {k: mean([r["seconds"][k] for r in rows if (r.get("seconds") or {}).get(k) is not None])
+                            for k in PHASE_KEYS},
+           "mean_tool_calls": mean([r["tool_calls"] for r in rows if "tool_calls" in r])}
     if mode == "oracle":
         at = collections.Counter(r["recovered_at_attempt"] for r in rows if r["recovered"])
         rec = [r for r in rows if r["recovered"]]

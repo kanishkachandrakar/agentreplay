@@ -240,3 +240,45 @@ def test_extend_refuses_unfinished_or_mismatched_runs(tasks, traces, tmp_path):
         extend_config(str(src), {**base, "attempt_cap": 3, "teacher_digest": "bbb"})
     with pytest.raises(SystemExit, match="no state for task"):
         extend_states(str(tmp_path / "empty"), str(tmp_path / "ext2"), tasks, 3)
+
+
+def _records(state):
+    """Every model-calling record of a state: diagnoses, then each attempt's repairs and replays."""
+    recs = [("diagnosis", d) for d in state["diagnoses"]]
+    for a in state["attempts"]:
+        recs += [("repair", a[k]) for k in ("fix", "format_fix") if a.get(k)]
+        recs += [("replay", a[k]) for k in ("replay", "format_replay") if a.get(k)]
+    return recs
+
+
+def test_outcomes_record_seconds_llm_calls_and_tool_calls(tasks, traces, tmp_path):
+    states = run_batch(tasks, traces, scripted(), "oracle", 3, str(tmp_path), log=lambda *_: None)
+    rows, s = write_results(tasks, states, "oracle", str(tmp_path))
+    for row in rows:
+        recs = _records(states[row["task_id"]])
+        for phase in ("diagnosis", "repair", "replay"):
+            assert row["llm_calls"][phase] == sum(r["llm_calls"] for p, r in recs if p == phase)
+            assert isinstance(row["seconds"][phase], float)
+        assert row["llm_calls"]["total"] == sum(row["llm_calls"][p] for p in ("diagnosis", "repair", "replay"))
+        assert row["llm_calls"]["diagnosis"] >= 3
+        executed = sum(st["code"] is not None for a in states[row["task_id"]]["attempts"] if a.get("trace")
+                       and a["fix"]["kind"] == "code" for st in a["trace"]["steps"])
+        assert row["tool_calls"] == executed
+    by_id = {r["task_id"]: r for r in rows}
+    assert by_id[3]["tool_calls"] == 0 and by_id[3]["llm_calls"]["repair"] == 0  # abstained at the vote
+    assert by_id[4]["tool_calls"] > by_id[1]["tool_calls"] > 0  # three replays against one
+    for key in ("mean_llm_calls", "mean_seconds"):
+        assert set(s[key]) == {"diagnosis", "repair", "replay", "total"}
+    assert s["mean_tool_calls"] == round(sum(r["tool_calls"] for r in rows) / len(rows), 3)
+
+
+def test_states_without_seconds_give_no_time_rather_than_a_wrong_one(tasks, traces, tmp_path):
+    states = run_batch(tasks, traces, scripted(), "oracle", 1, str(tmp_path), log=lambda *_: None)
+    old = json.loads(json.dumps(states[1]))
+    old["diagnoses"] = [{k: v for k, v in d.items() if k != "seconds"} for d in old["diagnoses"]]
+    row = g.outcome(old)
+    assert row["seconds"]["diagnosis"] is None and row["seconds"]["total"] is None
+    assert row["seconds"]["repair"] is not None
+    (tmp_path / "old").mkdir()
+    _, s = write_results(tasks[:1], {1: old}, "oracle", str(tmp_path / "old"))
+    assert s["mean_seconds"]["total"] is None and s["mean_llm_calls"]["total"] is not None

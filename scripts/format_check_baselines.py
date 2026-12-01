@@ -54,6 +54,7 @@ def load_attempt_trace(base_dir, method, task_id, attempt):
 
 def check_one(task, trace, teacher):
     """Format-check one failed answer; with a teacher, FINAL-repair a format-only failure and score it."""
+    t0 = time.time()
     d = format_fix(task, trace, trace["final_answer"], teacher)
     fix = d["fix"] or {}
     row = {"route": d["route"], "reason": d["reason"], "problems": d["problems"],
@@ -61,7 +62,8 @@ def check_one(task, trace, teacher):
            "repair_kind": fix.get("kind"),
            "teacher_prompt_tokens": fix.get("prompt_tokens", 0),
            "teacher_completion_tokens": fix.get("completion_tokens", 0),
-           "teacher_calls": fix.get("llm_calls", 0), "correct_after": False}
+           "teacher_calls": fix.get("llm_calls", 0), "teacher_seconds": round(time.time() - t0, 1),
+           "correct_after": False}
     if d["repaired_answer"] is not None:
         new = replay(task, trace, None, repaired_answer=d["repaired_answer"])
         row["correct_after"] = score(new["final_answer"], task["gold"])[0]
@@ -106,7 +108,8 @@ def run_checks(method, base_dir, tasks_by_id, teacher, extra=None, log=print, ma
 
 def with_format_check(attempt_rows, check_rows):
     """The attempt rows as they would be with the format check: an attempt counts as correct if it
-    was, or if its FINAL-repaired answer is; the teacher's tokens and calls are added to its cost.
+    was, or if its FINAL-repaired answer is; the teacher's tokens, calls and seconds are added to its
+    cost (rows checked before teacher_seconds was recorded add no seconds).
     Also returns how many failed attempts have no check row yet."""
     checks = finished(check_rows)
     rows, unchecked = [], 0
@@ -119,7 +122,8 @@ def with_format_check(attempt_rows, check_rows):
         rows.append({**r, "correct": bool(r["correct"] or c.get("correct_after")),
                      "tokens": r["tokens"] + added_p + added_c,
                      "completion_tokens": r["completion_tokens"] + added_c,
-                     "llm_calls": r["llm_calls"] + c.get("teacher_calls", 0)})
+                     "llm_calls": r["llm_calls"] + c.get("teacher_calls", 0),
+                     "seconds": round(r["seconds"] + c.get("teacher_seconds", 0), 1)})
     return rows, unchecked
 
 
