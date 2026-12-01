@@ -1,7 +1,21 @@
-"""Majority vote over several teacher diagnoses of the same failed trace.
+"""Majority vote over several teacher diagnoses of the same failed trace."""
 
-Stub: interface only, implementation to follow.
-"""
+
+def _ballot(diagnosis):
+    """One diagnosis as a vote: a step number (int >= 0) or "FINAL"; None (abstain) for anything else.
+
+    "NONE", None, a missing key, a non-dict diagnosis (a diagnoser that has not run), a negative
+    step, a bool, a float or a digit string all abstain. diagnose.diagnose already returns ints
+    and upper-case "FINAL"/"NONE", so nothing valid is lost by being strict here.
+    """
+    if not isinstance(diagnosis, dict):
+        return None
+    step = diagnosis.get("faulty_step")
+    if isinstance(step, str) and step == "FINAL":
+        return "FINAL"
+    if type(step) is int and step >= 0:  # type() rather than isinstance(): True is not step 1
+        return step
+    return None
 
 
 def vote(diagnoses: list[dict]) -> dict:
@@ -26,5 +40,15 @@ def vote(diagnoses: list[dict]) -> dict:
       vote([{"faulty_step": 3}, {"faulty_step": 3}, {"faulty_step": "FINAL"}])
       -> {"decision": 3, "votes": [3, 3, "FINAL"], "n_agree": 2}
     """
-    # TODO: implement the 2-of-3 vote described above.
-    raise NotImplementedError("voting.vote is not implemented yet")
+    votes = [_ballot(d) for d in diagnoses]
+    counts = {}
+    for v in votes:
+        if v is not None:
+            counts[v] = counts.get(v, 0) + 1
+    # With 3 diagnoses at most one value can reach 2 votes. With more, the decision is the value
+    # with the most votes (at least 2), and a tie for the most votes abstains.
+    top = max(counts.values(), default=0)
+    leaders = [v for v, n in counts.items() if n == top]
+    if top >= 2 and len(leaders) == 1:
+        return {"decision": leaders[0], "votes": votes, "n_agree": top}
+    return {"decision": None, "votes": votes, "n_agree": 0}

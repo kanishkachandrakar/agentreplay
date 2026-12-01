@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from scripts.localization import main, majority, read_diagnoses, read_key, report, score
+from scripts.localization import main, majority, read_diagnoses, read_key, report, score, voted
 
 HEADER = "task_id,labeler,faulty_step,category,confidence,ambiguous_reason,notes,minutes\n"
 
@@ -101,3 +101,30 @@ def test_cli_with_empty_key(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("sys.argv", ["localization", key_file(tmp_path, ["1,KC,,,,,,"]), folders[0]])
     main()
     assert "0 labeled tasks; 1 rows skipped" in capsys.readouterr().out
+
+
+def test_voted_matches_the_repair_loop_vote(tmp_path):
+    a = diag_folder(tmp_path, "a", [(1, "NONE", None), (2, 1, "method"), (3, "FINAL", "format"), (4, 0, "code_error")])
+    b = diag_folder(tmp_path, "b", [(1, "NONE", None), (2, 1, "data_handling"), (3, 2, "method"), (4, 1, "method")])
+    c = diag_folder(tmp_path, "c", [(1, 2, "method"), (2, None, None), (3, "FINAL", "format"), (4, 2, "method")])
+    ds = [read_diagnoses(f) for f in (a, b, c)]
+    v = voted(ds)
+    assert v[1] == {"faulty_step": "no_majority", "category": None}  # two NONE: vote() abstains
+    assert majority(ds)[1]["faulty_step"] == "NONE"                   # majority() counts NONE as a vote
+    assert v[2] == {"faulty_step": "1", "category": "method"}        # category of the first that named it
+    assert v[3]["faulty_step"] == "FINAL"
+    assert v[4]["faulty_step"] == "no_majority"
+
+
+def test_main_prints_the_vote_line(tmp_path, capsys):
+    a = diag_folder(tmp_path, "a", [(1, 0, "data_handling")])
+    b = diag_folder(tmp_path, "b", [(1, 0, "data_handling")])
+    main_args = [key_file(tmp_path, ["1,KC,0,data_handling,sure,,,"]), a, b]
+    import sys
+    old = sys.argv
+    sys.argv = ["localization"] + main_args
+    try:
+        main()
+    finally:
+        sys.argv = old
+    assert "voting.vote() (repair loop; NONE abstains)" in capsys.readouterr().out

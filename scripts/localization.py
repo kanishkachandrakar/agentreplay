@@ -3,8 +3,9 @@
 Usage (from the repo root):
     python -m scripts.localization labels/dev_key.csv results/repair/qwen3-8b_20261106-0703/*/
 
-Each folder holds one diagnoser's diagnoses.jsonl. Prints, per diagnoser and for the majority
-(a faulty_step named by at least 2 diagnosers): exact faulty_step accuracy, category accuracy,
+Each folder holds one diagnoser's diagnoses.jsonl. Prints, per diagnoser, for the majority
+(a faulty_step named by at least 2 diagnosers) and for voting.vote() (the repair loop's vote, where
+NONE abstains; give the folders in the loop's order): exact faulty_step accuracy, category accuracy,
 accuracy on tasks labeled FINAL (format-only failures), how many step-0 predictions were right,
 and a predicted-vs-labeled confusion table.
 Key rows with no faulty_step yet are skipped and counted, so a half-filled key still works.
@@ -15,6 +16,7 @@ import csv
 import json
 import os
 
+from agentreplay.voting import vote
 from scripts.agreement import CATEGORIES, normalize_step
 
 ABSTAIN, NO_MAJORITY, MISSING = "abstain", "no_majority", "missing"
@@ -72,6 +74,31 @@ def majority(diagnosers):
         step = top[0][0]
         cats = [v["category"] for v in votes if v["faulty_step"] == step]
         out[tid] = {"faulty_step": step, "category": max(cats, key=cats.count)}
+    return out
+
+
+def _vote_input(pred):
+    """A localization prediction back in diagnose()'s form for vote(): step int, "FINAL", "NONE" or None."""
+    step = pred["faulty_step"]
+    return {"faulty_step": None if step == ABSTAIN else int(step) if step.isdigit() else step}
+
+
+def voted(diagnosers):
+    """Per task, voting.vote() over the diagnosers in the order given, as the repair loop votes.
+
+    Unlike majority(), NONE abstains, so two NONE votes give no decision. The category is that
+    of the first diagnoser (in the order given) that named the decided step, as the loop's repair
+    target is.
+    """
+    out = {}
+    for tid in set().union(*diagnosers):
+        v = vote([_vote_input(d[tid]) if tid in d else None for d in diagnosers])
+        if v["decision"] is None:
+            out[tid] = {"faulty_step": NO_MAJORITY, "category": None}
+            continue
+        step = str(v["decision"])
+        out[tid] = {"faulty_step": step,
+                    "category": next(d[tid]["category"] for d in diagnosers if tid in d and d[tid]["faulty_step"] == step)}
     return out
 
 
@@ -134,6 +161,7 @@ def main():
         print(report(os.path.basename(folder.rstrip("/")), score(key, preds)))
     if len(diagnosers) >= 2:
         print(report(f"majority (at least 2 of {len(diagnosers)})", score(key, majority(diagnosers))))
+        print(report("voting.vote() (repair loop; NONE abstains)", score(key, voted(diagnosers))))
 
 
 if __name__ == "__main__":
