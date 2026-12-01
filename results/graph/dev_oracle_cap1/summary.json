@@ -1,0 +1,40 @@
+{
+  "n_tasks": 19,
+  "mode": "oracle",
+  "statuses": {
+    "recovered": 10,
+    "cap_reached": 7,
+    "abstained": 2
+  },
+  "abstention_rate": 0.105,
+  "repaired": 17,
+  "mean_attempts": 0.895,
+  "mean_tokens": {
+    "diagnosis": 6403.474,
+    "repair": 2089.316,
+    "replay": 2955.526,
+    "total": 11448.316
+  },
+  "recovered": 10,
+  "recovery": 0.526,
+  "recovered_by_attempt_1": 10,
+  "recovered_at_attempt": {
+    "1": 10
+  },
+  "recovered_by_code_repair": 4,
+  "recovered_by_final_answer_repair": 6,
+  "recovered_task_ids": [
+    214,
+    254,
+    447,
+    451,
+    575,
+    590,
+    643,
+    649,
+    656,
+    759
+  ],
+  "n_planned": 19,
+  "prompt_version": "v3"
+}
