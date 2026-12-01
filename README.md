@@ -58,8 +58,8 @@ agentreplay/   data.py (DABench + splits), agent.py (worker + traces),
                voting.py (2-of-3 vote), graph.py (the LangGraph repair loop)
 scripts/       run_pilot.py, run_baselines.py, run_repair.py, inspect_repair.py,
                show_trace.py, agreement.py, localization.py, format_check_baselines.py,
-               run_graph.py
-notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb, heldout_and_teacher.ipynb (Colab)
+               run_graph.py, demo_latency.py, analyze.py
+notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb, heldout_and_teacher.ipynb, graph.ipynb (Colab)
 docs/          labeling_guide.md, label_sheet_template.csv, ta_feedback.md,
                prompt_log.md (prompt versions and dev results), demo_latency.md (laptop timings)
 tests/         unit tests, no GPU needed (python -m pytest tests -q)
@@ -183,6 +183,18 @@ models = g.Models(diagnosers=[(teacher, "forward"), (teacher, "backward"), (work
 state = g.run_task(task, trace, models, mode="oracle", attempt_cap=3)
 state["status"], g.outcome(state)
 ```
+
+## Analyze the results
+```
+python -m scripts.analyze                # held-out
+python -m scripts.analyze --split dev
+```
+Reads every method's committed results and writes `results/tables/per_task_<split>.csv`: one
+row per method and task, with recovered, tokens, seconds, LLM calls and tool calls. The methods are
+AgentReplay cap 1 and cap 3, and each baseline at 1 attempt and within k, with and without the
+format check. Recovery with bootstrap 95% CIs, McNemar against AgentReplay cap 1, the harm table
+and the figures (`results/figures/`) are stubs marked TODO in
+[scripts/analyze.py](scripts/analyze.py); until they are filled in, the command skips them and says so.
 
 ## Data
 DABench is downloaded at runtime from the InfiAgent repository (Apache-2.0) and is not
