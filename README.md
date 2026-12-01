@@ -161,6 +161,7 @@ python -m scripts.run_graph --mode oracle --attempt_cap 1 --traces_dir <folder w
 python -m scripts.run_graph --mode oracle --attempt_cap 3 --traces_dir <...>
 python -m scripts.run_graph --mode harm --attempt_cap 1 --traces_dir <...>
 python -m scripts.run_graph --split heldout --mode oracle --attempt_cap 1 --traces_dir <held-out traces>
+python -m scripts.run_graph --split heldout --mode harm --attempt_cap 1 --harm_sample 50 --traces_dir <held-out traces>
 ```
 `--attempt_cap 1` gives the primary metric, `3` the upper bound. `--split` defaults to dev; the
 held-out split runs only with an explicit `--split heldout`. The runner calls the graph's node
@@ -168,7 +169,9 @@ functions phase by phase across tasks (each diagnoser on every task, every vote,
 repair, replay and check of an attempt), so the T4 never swaps models per task; a test checks
 that this gives the same results as the graph. Output goes to
 `results/graph/<split>_<mode>_cap<k>/`: `states/task_<id>.json` (saved after every node;
-re-running the command resumes), `outcomes.jsonl` and `summary.json`.
+re-running the command resumes), `outcomes.jsonl` and `summary.json`. `--harm_sample N` (harm mode only) runs every failed task plus N
+correct tasks drawn with a fixed seed (`--harm_seed`, default 0), into `..._cap<k>_sample<N>/`;
+the seed and the sampled IDs are saved in `run_config.json`.
 
 One task through the graph (the demo):
 ```python

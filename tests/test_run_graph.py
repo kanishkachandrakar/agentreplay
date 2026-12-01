@@ -8,7 +8,7 @@ import re
 import pytest
 
 from agentreplay import graph as g
-from scripts.run_graph import run_batch, select_tasks, write_results
+from scripts.run_graph import check_config, run_batch, sample_harm_tasks, select_tasks, write_results
 from tests.test_diagnose import NoCalls, failed_trace, task  # noqa: F401  (fixture)
 from tests.test_graph import DIAG, DIAG_STEP1, FIX_RIGHT, FIX_WRONG, Worker, fake_vote
 
@@ -146,3 +146,50 @@ def test_select_tasks_by_mode_and_split():
     other = "heldout" if split == "dev" else "dev"
     with pytest.raises(ValueError):
         select_tasks(summary, qs, other, "oracle")
+
+
+def _run(n_correct=10, n_failed=5):
+    """A run whose tasks alternate correct/failed until one kind runs out."""
+    per_task, ids = [], list(range(100, 100 + n_correct + n_failed))
+    for i, tid in enumerate(ids):
+        per_task.append({"task_id": tid, "correct": i % 2 == 0 if i < 2 * min(n_correct, n_failed)
+                         else n_correct > n_failed})
+    return {"per_task": per_task}, [{"id": tid} for tid in ids]
+
+
+def test_harm_sample_keeps_every_failure_and_n_correct_in_run_order():
+    summary, tasks = _run()
+    out, ids = sample_harm_tasks(tasks, summary, 4, seed=0)
+    failed = [t["task_id"] for t in summary["per_task"] if not t["correct"]]
+    correct = {t["task_id"] for t in summary["per_task"] if t["correct"]}
+    assert len(ids) == 4 and set(ids) <= correct and ids == sorted(ids)
+    assert {t["id"] for t in out} == set(failed) | set(ids)
+    assert [t["id"] for t in out] == [t["id"] for t in tasks if t["id"] in set(failed) | set(ids)]
+
+
+def test_harm_sample_is_fixed_by_the_seed_and_ignores_run_order():
+    summary, tasks = _run()
+    _, a = sample_harm_tasks(tasks, summary, 4, seed=0)
+    _, b = sample_harm_tasks(list(reversed(tasks)), summary, 4, seed=0)
+    assert a == b
+    others = {tuple(sample_harm_tasks(tasks, summary, 4, seed=s)[1]) for s in range(1, 6)}
+    assert others - {tuple(a)}  # another seed gives another draw
+
+
+def test_harm_sample_edges():
+    summary, tasks = _run(n_correct=10, n_failed=5)
+    out, ids = sample_harm_tasks(tasks, summary, 0)
+    assert ids == [] and len(out) == 5
+    out, ids = sample_harm_tasks(tasks, summary, 10)
+    assert len(ids) == 10 and len(out) == 15
+    with pytest.raises(ValueError):
+        sample_harm_tasks(tasks, summary, 11)
+
+
+def test_resume_refuses_a_different_harm_sample(tmp_path):
+    base = {"mode": "harm", "attempt_cap": 1, "harm_sample": 50, "harm_seed": 0, "harm_sample_ids": [1, 2]}
+    check_config(str(tmp_path), base)
+    assert json.loads((tmp_path / "run_config.json").read_text())["harm_sample_ids"] == [1, 2]
+    check_config(str(tmp_path), base)  # same settings resume
+    with pytest.raises(SystemExit):
+        check_config(str(tmp_path), {**base, "harm_seed": 1, "harm_sample_ids": [1, 3]})

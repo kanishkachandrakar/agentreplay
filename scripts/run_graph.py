@@ -4,10 +4,13 @@ Usage (from the repo root, with Ollama running, qwen3:14b and the frozen qwen3:8
     python -m scripts.run_graph --mode oracle --attempt_cap 1 --traces_dir <pilot traces>
     python -m scripts.run_graph --mode harm --attempt_cap 3 --traces_dir <pilot traces>
     python -m scripts.run_graph --split heldout --mode oracle --attempt_cap 1 --traces_dir <held-out traces>
+    python -m scripts.run_graph --split heldout --mode harm --attempt_cap 1 --harm_sample 50 --traces_dir <...>
 
 --split defaults to dev; the held-out split only runs with an explicit --split heldout.
 oracle mode runs on the run's scorer-marked failures, harm mode on every task.
 --attempt_cap 1 gives the primary metric, 3 the upper bound.
+--harm_sample N (harm mode only) runs every failed task plus N correct tasks drawn with a fixed
+seed (--harm_seed, default 0); the seed and the chosen IDs are recorded in run_config.json.
 
 The control flow is agentreplay/graph.py's (the same node functions and the same routing), but
 run across tasks one phase at a time so Ollama does not swap models per task: diagnoser 1 on
@@ -21,6 +24,7 @@ import argparse
 import collections
 import json
 import os
+import random
 
 from agentreplay import data, graph as g
 from agentreplay.agent import OllamaLLM
@@ -33,7 +37,7 @@ RUNS = {"dev": PILOT_DIR, "heldout": os.path.join("results", "heldout", "qwen3-8
 DIAGNOSERS = (("qwen3:14b", "forward"), ("qwen3:14b", "backward"), ("qwen3:8b", "forward"))
 PHASES = ("vote", "repair", "replay", "check")
 CONFIG_KEYS = ("mode", "attempt_cap", "split", "prompt_version", "diagnosers", "teacher_model", "worker_model",
-               "max_steps")
+               "max_steps", "harm_sample", "harm_seed", "harm_sample_ids")
 NOT_SAVED = ("task", "trace")  # reattached from the inputs on resume
 
 
@@ -52,6 +56,20 @@ def select_tasks(summary, questions, split, mode):
         if mode == "harm" or not t["correct"]:
             tasks.append(q)
     return tasks
+
+
+def sample_harm_tasks(tasks, summary, n, seed=0):
+    """Every failed task plus n correct ones drawn with random.Random(seed), in run order.
+
+    Returns (tasks, sorted IDs of the sampled correct tasks). The draw depends only on the seed and
+    the set of correct task IDs (sorted first), not on their order in the run.
+    """
+    correct = {t["task_id"] for t in summary["per_task"] if t["correct"]}
+    pool = sorted(t["id"] for t in tasks if t["id"] in correct)
+    if n < 0 or n > len(pool):
+        raise ValueError(f"--harm_sample {n}: the run has {len(pool)} correct tasks.")
+    chosen = set(random.Random(seed).sample(pool, n))
+    return [t for t in tasks if t["id"] not in correct or t["id"] in chosen], sorted(chosen)
 
 
 def check_config(out_dir, config):
@@ -220,13 +238,19 @@ def main():
     ap.add_argument("--worker_model", default=FROZEN_WORKER["model"])
     ap.add_argument("--host", default="http://localhost:11434")
     ap.add_argument("--max_steps", type=int, default=8)
+    ap.add_argument("--harm_sample", type=int, default=None,
+                    help="harm mode only: every failed task plus N correct tasks drawn with --harm_seed")
+    ap.add_argument("--harm_seed", type=int, default=0, help="seed for --harm_sample (default 0)")
     ap.add_argument("--limit", type=int, default=None, help="only the first N tasks (smoke test)")
     args = ap.parse_args()
+    if args.harm_sample is not None and args.mode != "harm":
+        ap.error("--harm_sample is for --mode harm only")
 
     if not vote_is_ready(g.Models.vote):
         raise SystemExit("agentreplay/voting.py's vote() is not implemented yet; nothing was run.")
     run_dir = args.run_dir or RUNS[args.split]
-    out = args.out or os.path.join("results", "graph", f"{args.split}_{args.mode}_cap{args.attempt_cap}")
+    sample = f"_sample{args.harm_sample}" if args.harm_sample is not None else ""
+    out = args.out or os.path.join("results", "graph", f"{args.split}_{args.mode}_cap{args.attempt_cap}{sample}")
     t_digest, version = check_model(args.teacher_model, FROZEN_TEACHER["id"] if args.teacher_model == FROZEN_TEACHER["model"] else None, args.host)
     w_digest, _ = check_model(args.worker_model, FROZEN_WORKER["id"], args.host)
     print(f"Teacher {args.teacher_model} ID {t_digest[:12]}, worker {args.worker_model} ID {w_digest[:12]} "
@@ -235,6 +259,11 @@ def main():
     with open(os.path.join(run_dir, "summary.json")) as f:
         summary = json.load(f)
     tasks = select_tasks(summary, data.load(data.download()), args.split, args.mode)
+    harm_ids = None
+    if args.harm_sample is not None:
+        tasks, harm_ids = sample_harm_tasks(tasks, summary, args.harm_sample, args.harm_seed)
+        print(f"Harm sample: {len(tasks) - len(harm_ids)} failed + {len(harm_ids)} correct tasks "
+              f"(seed {args.harm_seed}): {harm_ids}")
     tasks = tasks[: args.limit] if args.limit else tasks
     traces = load_failed_traces(args.traces_dir or run_dir, tasks, summary["report"]["model"])
 
@@ -243,7 +272,9 @@ def main():
                        "prompt_version": PROMPT_VERSION if args.mode == "oracle" else HARM_PROMPT_VERSION,
                        "diagnosers": [list(d) for d in DIAGNOSERS], "teacher_model": args.teacher_model,
                        "teacher_digest": t_digest, "worker_model": args.worker_model, "worker_digest": w_digest,
-                       "max_steps": args.max_steps, "ollama_version": version, "run_dir": run_dir})
+                       "max_steps": args.max_steps, "ollama_version": version, "run_dir": run_dir,
+                       "harm_sample": args.harm_sample, "harm_seed": args.harm_seed if harm_ids is not None else None,
+                       "harm_sample_ids": harm_ids})
 
     llms = {m: OllamaLLM(model=m, host=args.host, num_ctx=g.TEACHER_CTX) for m, _ in DIAGNOSERS}
     models = g.Models(diagnosers=[(llms[m], p) for m, p in DIAGNOSERS],
