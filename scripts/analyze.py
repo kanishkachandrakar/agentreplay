@@ -187,13 +187,50 @@ def mcnemar(a, b):
     raise NotImplementedError("mcnemar")
 
 
-def recovery_table(per_task):
-    """One row per method: n, recovered, recovery, ci_low, ci_high, mean tokens / seconds / llm_calls /
-    tool_calls -> results/tables/recovery_<split>.csv.
+def method_order(methods):
+    """AgentReplay first (cap 1, cap 3), then each baseline: plain before +fmt, @1 before @3 before @k."""
+    def key(m):
+        if m.startswith("agentreplay"):
+            return (0, m)
+        base, n = m.rsplit("@", 1)
+        name, fmt = base.removesuffix("+fmt"), base.endswith("+fmt")
+        order = BASELINES.index(name) if name in BASELINES else len(BASELINES)
+        return (1, order, fmt, int(n))
+    return sorted(methods, key=key)
 
-    TODO (Shreya): group per_task by method; recovery and its CI from bootstrap_ci; costs as
-    means (skip None seconds, and say in the table how many tasks have no time). Sort with
-    agentreplay_cap1 first.
+
+COST_COLUMNS = ("tokens", "llm_calls", "tool_calls", "seconds")
+
+
+def cost_table(per_task):
+    """Mean cost per task for every method -> results/tables/cost_<split>.csv.
+
+    One row per method: n_tasks, then mean_tokens, mean_llm_calls, mean_tool_calls and mean_seconds
+    per task. For AgentReplay a task's cost covers diagnosis, repair and replay (all attempts it used);
+    for a baseline row, the attempts it counts (one, or up to the first correct one within n). A
+    mean leaves out tasks without that value (runs made before seconds, LLM calls and tool calls
+    were recorded); n_<column> says how many tasks it is over, and it is empty if none have it.
+    """
+    out = []
+    for method in method_order(per_task.method.unique()):
+        g = per_task[per_task.method == method]
+        row = {"method": method, "n_tasks": len(g)}
+        for c in COST_COLUMNS:
+            vals = pd.to_numeric(g[c], errors="coerce").dropna()
+            row[f"mean_{c}"] = round(vals.mean(), 1) if len(vals) else None
+            row[f"n_{c}"] = len(vals)
+        out.append(row)
+    return pd.DataFrame(out, columns=["method", "n_tasks"] + [f"{p}_{c}" for c in COST_COLUMNS
+                                                              for p in ("mean", "n")])
+
+
+def recovery_table(per_task):
+    """One row per method: n, recovered, recovery, ci_low, ci_high -> results/tables/recovery_<split>.csv.
+    Costs are in cost_table.
+
+    TODO (Shreya): group per_task by method; recovery and its CI from bootstrap_ci. Order the
+    rows with method_order() (AgentReplay first). Compare agentreplay_cap3 with the <baseline>@3
+    rows and agentreplay_cap1 with the @1 rows.
     """
     raise NotImplementedError("recovery_table")
 
@@ -266,6 +303,11 @@ def main(argv=None):
     if per_task.empty:
         print("No results to analyze.")
         return
+
+    cost = cost_table(per_task)
+    path = os.path.join(tables, f"cost_{args.split}.csv")
+    cost.to_csv(path, index=False)
+    print(f"Wrote {path}")
 
     import matplotlib
     matplotlib.use("Agg")

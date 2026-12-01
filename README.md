@@ -192,7 +192,9 @@ python -m scripts.analyze --split dev
 Reads every method's committed results and writes `results/tables/per_task_<split>.csv`: one
 row per method and task, with recovered, tokens, seconds, LLM calls and tool calls. The methods are
 AgentReplay cap 1 and cap 3, and each baseline at 1 attempt and within k, with and without the
-format check. Recovery with bootstrap 95% CIs, McNemar against AgentReplay cap 1, the harm table
+format check (baselines also within 3 attempts, next to AgentReplay cap 3). It also writes
+`results/tables/cost_<split>.csv`: mean tokens, LLM calls, tool calls and seconds per task for
+every method. Recovery with bootstrap 95% CIs, McNemar against AgentReplay cap 1, the harm table
 and the figures (`results/figures/`) are stubs marked TODO in
 [scripts/analyze.py](scripts/analyze.py); until they are filled in, the command skips them and says so.
 

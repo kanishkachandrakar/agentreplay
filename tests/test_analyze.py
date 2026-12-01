@@ -62,6 +62,7 @@ def test_one_command_runs_with_the_stubs(tmp_path, capsys):
     assert set(per_task.method) == {"agentreplay_cap1", "restart@1"}
     x, y = analyze.paired(per_task, "agentreplay_cap1", "restart@1")
     assert list(x) == [True, False] and list(y) == [False, True]
+    assert (tmp_path / "tables" / "cost_dev.csv").exists()
     out = capsys.readouterr().out
     assert "TODO (Shreya): recovery_table" in out and "TODO (Shreya): mcnemar_table" in out
 
@@ -89,3 +90,28 @@ def test_within_3_sits_next_to_within_k(tmp_path):
     _, within, k = analyze.load_baseline(str(tmp_path), "error_only")
     assert k == 2 and {r["method"] for r in within} == {"error_only@2"}  # fewer than 3 attempts: no @3
 
+
+def test_cost_table_means_and_missing_values():
+    per_task = pd.DataFrame([
+        {"method": "restart@1", "task_id": 1, "recovered": False, "tokens": 100, "seconds": 10.0, "llm_calls": 2,
+         "tool_calls": 1, "attempts": 1},
+        {"method": "restart@1", "task_id": 2, "recovered": True, "tokens": 300, "seconds": 20.0, "llm_calls": 4,
+         "tool_calls": 3, "attempts": 1},
+        {"method": "agentreplay_cap1", "task_id": 1, "recovered": True, "tokens": 1000, "seconds": None,
+         "llm_calls": None, "tool_calls": None, "attempts": 1},
+        {"method": "agentreplay_cap1", "task_id": 2, "recovered": False, "tokens": 2000, "seconds": 7.5,
+         "llm_calls": 6, "tool_calls": 5, "attempts": 1}])
+    t = analyze.cost_table(per_task).set_index("method")
+    assert list(t.index) == ["agentreplay_cap1", "restart@1"]
+    assert t.loc["restart@1", ["mean_tokens", "mean_llm_calls", "mean_tool_calls", "mean_seconds"]].tolist() == [
+        200, 3, 2, 15]
+    assert t.loc["agentreplay_cap1", "mean_tokens"] == 1500 and t.loc["agentreplay_cap1", "n_tokens"] == 2
+    assert t.loc["agentreplay_cap1", "mean_seconds"] == 7.5 and t.loc["agentreplay_cap1", "n_seconds"] == 1
+
+
+def test_method_order():
+    methods = ["teacher_restart@1", "restart+fmt@3", "restart@5", "agentreplay_cap3", "restart@1", "restart@3",
+               "error_only@1", "agentreplay_cap1", "restart+fmt@1"]
+    assert analyze.method_order(methods) == ["agentreplay_cap1", "agentreplay_cap3", "restart@1", "restart@3",
+                                             "restart@5", "restart+fmt@1", "restart+fmt@3", "error_only@1",
+                                             "teacher_restart@1"]
