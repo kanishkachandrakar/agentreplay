@@ -13,8 +13,10 @@ Methods (one row per method and task in the per-task table):
     agentreplay_cap1     the repair loop, attempt cap 1 (primary metric)
     agentreplay_cap3     the repair loop, attempt cap 3 (upper bound)
     <baseline>@1         restart / error_only / teacher_restart, attempt 1 only (single attempt)
-    <baseline>@k         recovered within k attempts (k = attempts every task has); cost summed
-                         over the attempts up to the first correct one, as if it stopped there
+    <baseline>@3         recovered within its first 3 attempts, next to agentreplay_cap3; cost
+                         summed over the attempts up to the first correct one, as if it stopped there
+    <baseline>@k         the same within k attempts (k = attempts every task has), when k is not 3
+                         (restart has 5)
     ...+fmt              the same with the format check on baseline outputs (format_check_baselines)
 AgentReplay's own format check is part of the method, so the fair baseline comparison is with
 the +fmt variants; the plain variants are kept for the ablation.
@@ -34,6 +36,7 @@ from scripts.run_baselines import read_rows
 RUN_NAMES = {"dev": "qwen3-8b_20261106-0703", "heldout": "qwen3-8b_heldout"}
 BASELINES = ("restart", "error_only", "teacher_restart")
 REFERENCE = "agentreplay_cap1"
+WITHIN = 3  # baselines' within-n row that sits next to agentreplay_cap3
 COLUMNS = ["method", "task_id", "recovered", "tokens", "seconds", "llm_calls", "tool_calls", "attempts"]
 
 
@@ -86,8 +89,9 @@ def _attempt_rows(base_dir, method, fmt):
 
 
 def load_baseline(base_dir, method, fmt=False):
-    """One baseline -> (single-attempt rows, within-k rows, k); (None, None, 0) if it has no results
-    (or, with fmt, no format-check rows). Within-k rows are only made for k > 1."""
+    """One baseline -> (single-attempt rows, within-n rows, k); (None, None, 0) if it has no results
+    (or, with fmt, no format-check rows). k is the number of attempts every task has. Within-n rows
+    are made for n = 3 (WITHIN) and n = k, where 1 < n <= k."""
     if not os.path.exists(os.path.join(base_dir, f"{method}.jsonl")):
         return None, None, 0
     if fmt and not os.path.exists(os.path.join(base_dir, f"{method}_format_check.jsonl")):
@@ -109,13 +113,16 @@ def load_baseline(base_dir, method, fmt=False):
     for tid, a in sorted(by_task.items()):
         if 1 in a:
             single.append(row(f"{name}@1", tid, [a[1]]))
-        if k > 1:  # with k == 1, within-k is the single attempt
+        for n in sorted({WITHIN, k}):
+            if not 1 < n <= k:  # with n == 1, within-n is the single attempt
+                continue
             used = []
-            for n in range(1, k + 1):
-                used.append(a[n])
-                if a[n]["correct"]:
+            for m in range(1, n + 1):
+                used.append(a[m])
+                if a[m]["correct"]:
                     break
-            within.append(row(f"{name}@{k}", tid, used))
+            within.append(row(f"{name}@{n}", tid, used))
+    within.sort(key=lambda r: (int(r["method"].rsplit("@", 1)[1]), r["task_id"]))
     return single, within, k
 
 

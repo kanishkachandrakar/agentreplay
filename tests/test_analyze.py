@@ -74,6 +74,18 @@ def test_loaders_match_the_committed_dev_baseline_summaries():
     for method in analyze.BASELINES:
         for variant, suffix in (("without_format_check", ""), ("with_format_check", "+fmt")):
             s = summary[method][variant]
-            k = s["complete_attempts"]
-            assert rate[f"{method}{suffix}@1"] == s["recovery_attempt_1"]
-            assert rate[f"{method}{suffix}@{k}"] == s["recovery_within_k"][str(k)]
+            for n in {1, 3, s["complete_attempts"]}:
+                assert rate[f"{method}{suffix}@{n}"] == s["recovery_within_k"][str(n)]
+
+
+def test_within_3_sits_next_to_within_k(tmp_path):
+    rows = [attempt(1, n, n == 4) for n in range(1, 6)] + [attempt(2, n, n == 2) for n in range(1, 6)]
+    write_jsonl(tmp_path / "restart.jsonl", rows)
+    _, within, k = analyze.load_baseline(str(tmp_path), "restart")
+    assert k == 5
+    assert [(r["method"], r["task_id"], r["recovered"], r["attempts"]) for r in within] == [
+        ("restart@3", 1, False, 3), ("restart@3", 2, True, 2), ("restart@5", 1, True, 4), ("restart@5", 2, True, 2)]
+    write_jsonl(tmp_path / "error_only.jsonl", [attempt(1, n, False) for n in (1, 2)])
+    _, within, k = analyze.load_baseline(str(tmp_path), "error_only")
+    assert k == 2 and {r["method"] for r in within} == {"error_only@2"}  # fewer than 3 attempts: no @3
+
