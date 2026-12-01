@@ -9,7 +9,9 @@ DATA_SUBDIR = os.path.join("examples", "DA-Agent", "data")
 
 
 def download(root="data"):
-    """Clone InfiAgent (Apache-2.0) once and return the path to its DABench data folder."""
+    """Clone InfiAgent once and return the path to its DABench data folder.
+
+    InfiAgent's code is Apache-2.0; the DABench data is CC BY-NC 4.0 (see data/README.md)."""
     clone = os.path.join(root, "InfiAgent")
     if not os.path.isdir(clone):
         os.makedirs(root, exist_ok=True)

@@ -197,8 +197,9 @@ and the figures (`results/figures/`) are stubs marked TODO in
 [scripts/analyze.py](scripts/analyze.py); until they are filled in, the command skips them and says so.
 
 ## Data
-DABench is downloaded at runtime from the InfiAgent repository (Apache-2.0) and is not
-stored here.
+DABench is downloaded at runtime from the InfiAgent repository and is not stored here. The
+code is Apache-2.0 and the data is CC BY-NC 4.0. Source, the CSV-grouped split and what is
+committed: [data/README.md](data/README.md).
 
 ## Frozen models
 - Worker: `qwen3:8b` via Ollama, model ID `500a1f067a9f`, temperature 0, seed 0, frozen 2026-11-06.
