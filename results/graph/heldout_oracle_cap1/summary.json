@@ -1,0 +1,54 @@
+{
+  "n_tasks": 50,
+  "mode": "oracle",
+  "statuses": {
+    "cap_reached": 25,
+    "abstained": 14,
+    "recovered": 11
+  },
+  "abstention_rate": 0.28,
+  "repaired": 36,
+  "mean_attempts": 0.72,
+  "mean_tokens": {
+    "diagnosis": 5897.74,
+    "repair": 1480.32,
+    "replay": 1977.6,
+    "total": 9355.66
+  },
+  "mean_llm_calls": {
+    "diagnosis": 3.0,
+    "repair": 0.84,
+    "replay": 1.16,
+    "total": 5.0
+  },
+  "mean_seconds": {
+    "diagnosis": 19.09,
+    "repair": 12.588,
+    "replay": 8.528,
+    "total": 40.206
+  },
+  "mean_tool_calls": 1.78,
+  "recovered": 11,
+  "recovery": 0.22,
+  "recovered_by_attempt_1": 11,
+  "recovered_at_attempt": {
+    "1": 11
+  },
+  "recovered_by_code_repair": 6,
+  "recovered_by_final_answer_repair": 5,
+  "recovered_task_ids": [
+    220,
+    273,
+    428,
+    496,
+    521,
+    522,
+    665,
+    684,
+    727,
+    732,
+    740
+  ],
+  "n_planned": 50,
+  "prompt_version": "v3"
+}
