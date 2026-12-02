@@ -1,0 +1,32 @@
+{
+  "mode": "oracle",
+  "attempt_cap": 3,
+  "split": "heldout",
+  "prompt_version": "v3",
+  "diagnosers": [
+    [
+      "qwen3:14b",
+      "forward"
+    ],
+    [
+      "qwen3:14b",
+      "backward"
+    ],
+    [
+      "qwen3:8b",
+      "forward"
+    ]
+  ],
+  "teacher_model": "qwen3:14b",
+  "teacher_digest": "bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8",
+  "worker_model": "qwen3:8b",
+  "worker_digest": "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41",
+  "max_steps": 8,
+  "ollama_version": "0.40.16",
+  "run_dir": "results/heldout/qwen3-8b_heldout",
+  "harm_sample": null,
+  "harm_seed": null,
+  "harm_sample_ids": null,
+  "extend_from": "/content/drive/MyDrive/agentreplay-graph/heldout_oracle_cap1",
+  "extend_from_ollama_version": "0.40.16"
+}
