@@ -62,6 +62,7 @@ class Models:
     worker: Any                       # the frozen worker, temperature 0
     vote: Callable = field(default=voting.vote)
     max_steps: int = 8
+    on_step: Optional[Callable] = None  # replay() calls it with each replayed step (the demo); no effect on results
 
 
 def teacher_llm(model, attempt, host="http://localhost:11434", num_ctx=TEACHER_CTX):
@@ -224,7 +225,8 @@ def replay_node(state, models):
     base = state["replayed"] if pending else state["trace"]
     counter = CountingLLM(models.worker)
     t0 = time.time()
-    new = replay(task, base, fix.get("step"), counter, max_steps=models.max_steps, **replay_kwargs(fix))
+    new = replay(task, base, fix.get("step"), counter, max_steps=models.max_steps, on_step=models.on_step,
+                 **replay_kwargs(fix))
     cur[key] = _replay_info(new, counter, fix["kind"] == "code", _since(t0))
     return {"current": cur, "replayed": new}
 

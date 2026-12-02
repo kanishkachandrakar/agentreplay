@@ -157,6 +157,16 @@ def extend_states(src_dir, out_dir, tasks, attempt_cap):
     return dict(counts)
 
 
+def make_models(host, teacher_model=FROZEN_TEACHER["model"], worker_model=FROZEN_WORKER["model"], max_steps=8,
+                on_step=None):
+    """The Ollama models for the loop: the three DIAGNOSERS, the teacher per attempt, the frozen worker."""
+    llms = {m: OllamaLLM(model=m, host=host, num_ctx=g.TEACHER_CTX) for m, _ in DIAGNOSERS}
+    return g.Models(diagnosers=[(llms[m], p) for m, p in DIAGNOSERS],
+                    teacher=lambda n: g.teacher_llm(teacher_model, n, host),
+                    worker=OllamaLLM(model=worker_model, host=host),  # temperature 0, seed 0
+                    max_steps=max_steps, on_step=on_step)
+
+
 def run_batch(tasks, traces, models, mode, attempt_cap, out_dir, log=print, max_errors_in_a_row=3):
     """Every task through the loop, phase by phase. Returns {task id: state}."""
     os.makedirs(os.path.join(out_dir, "states"), exist_ok=True)
@@ -351,11 +361,7 @@ def main():
     if args.extend_from is not None:
         print(f"Extending {args.extend_from}: {extend_states(args.extend_from, out, tasks, args.attempt_cap)}")
 
-    llms = {m: OllamaLLM(model=m, host=args.host, num_ctx=g.TEACHER_CTX) for m, _ in DIAGNOSERS}
-    models = g.Models(diagnosers=[(llms[m], p) for m, p in DIAGNOSERS],
-                      teacher=lambda n: g.teacher_llm(args.teacher_model, n, args.host),
-                      worker=OllamaLLM(model=args.worker_model, host=args.host),  # temperature 0, seed 0
-                      max_steps=args.max_steps)
+    models = make_models(args.host, args.teacher_model, args.worker_model, args.max_steps)
     states = run_batch(tasks, traces, models, args.mode, args.attempt_cap, out)
     _, result = write_results(tasks, states, args.mode, out)
     print("\n" + json.dumps(result, indent=2))

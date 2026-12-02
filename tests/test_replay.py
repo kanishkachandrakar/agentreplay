@@ -104,3 +104,16 @@ def test_bad_arguments(task):
         replay(task, trace, k=1)
     with pytest.raises(ValueError):
         replay(task, trace, k=5, llm=ScriptedLLM([]), repaired_code="print(1)")
+
+
+def test_on_step_sees_every_replayed_step_in_order(task):
+    trace = failed_run(task)
+    seen = []
+    llm = ScriptedLLM([code("print(round(m, 1))"), "FINAL ANSWER: @mean_f[68.0]"])
+    new = replay(task, trace, k=1, llm=llm, repaired_code="m = df.temp_c.mean() * 9 / 5 + 32\nprint(m)",
+                 on_step=lambda s: seen.append(dict(s)))
+    assert seen == new["steps"]  # the re-run step 0, the repaired step 1, then the worker's step 2
+    assert [s["step"] for s in seen] == [0, 1, 2] and seen[0]["rerun"] and seen[1]["repaired"]
+    without = replay(task, trace, k=1, llm=ScriptedLLM([code("print(round(m, 1))"), "FINAL ANSWER: @mean_f[68.0]"]),
+                     repaired_code="m = df.temp_c.mean() * 9 / 5 + 32\nprint(m)")
+    assert without["steps"] == new["steps"] and without["final_answer"] == new["final_answer"]

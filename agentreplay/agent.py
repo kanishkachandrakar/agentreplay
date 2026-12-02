@@ -88,10 +88,11 @@ def feedback_message(result):
     return {"role": "user", "content": text}
 
 
-def continue_agent(llm, messages, ex, trace, start_step, max_steps):
+def continue_agent(llm, messages, ex, trace, start_step, max_steps, on_step=None):
     """Run the agent loop from `start_step` until it answers or reaches `max_steps` total steps.
 
     Used both for fresh runs (start_step=0) and for replay after a repaired step.
+    on_step(step), if given, is called with each step's record as soon as it is logged (the demo).
     """
     for i in range(start_step, max_steps):
         reply, usage = llm.chat(messages)
@@ -107,6 +108,8 @@ def continue_agent(llm, messages, ex, trace, start_step, max_steps):
             return trace
         if not code_match:
             trace["steps"].append({"step": i, "thought": reply, "code": None, "output": "", "error": None})
+            if on_step:
+                on_step(trace["steps"][-1])
             messages.append({"role": "user", "content": NUDGE})
             continue
 
@@ -114,6 +117,8 @@ def continue_agent(llm, messages, ex, trace, start_step, max_steps):
         result = ex.run(code)
         thought = reply[: code_match.start()].strip()
         trace["steps"].append({"step": i, "thought": thought, "code": code, **result})
+        if on_step:
+            on_step(trace["steps"][-1])
         messages.append(feedback_message(result))
     trace["stop_reason"] = "max_steps"
     return trace
