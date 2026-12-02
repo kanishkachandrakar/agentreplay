@@ -59,6 +59,7 @@ agentreplay/   data.py (DABench + splits), agent.py (worker + traces),
 scripts/       run_pilot.py, run_baselines.py, run_repair.py, inspect_repair.py,
                show_trace.py, agreement.py, localization.py, format_check_baselines.py,
                run_graph.py, demo_latency.py, analyze.py
+demo/          backend.py (the live demo's backend), saved/ (diagnoses for fast mode), sample_inputs.json
 notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb, heldout_and_teacher.ipynb, graph.ipynb (Colab)
 docs/          labeling_guide.md, label_sheet_template.csv, ta_feedback.md,
                prompt_log.md (prompt versions and dev results), demo_latency.md (laptop timings)
@@ -183,6 +184,33 @@ models = g.Models(diagnosers=[(teacher, "forward"), (teacher, "backward"), (work
 state = g.run_task(task, trace, models, mode="oracle", attempt_cap=3)
 state["status"], g.outcome(state)
 ```
+
+## Demo backend
+[demo/backend.py](demo/backend.py) runs one task through the loop live for the demo UI. It calls
+graph.py's node functions and routing with run_graph's models, so the demo is the evaluated
+pipeline (oracle mode, attempt cap 1), not a copy of it.
+
+```python
+from demo import backend
+backend.check_ollama()   # {"ok", "message", ...}: Ollama reachable, qwen3:8b and qwen3:14b at the frozen IDs
+backend.warmup()         # one throwaway prompt to each model
+backend.run_live(759, mode="fast", on_progress=print)
+```
+or from the shell: `python -m demo.backend 759 --mode fast [--warmup]`.
+
+- `on_progress` gets `{phase, status, seconds, payload}` after every phase: each diagnoser's
+  step, category and reason; the vote; the repaired code or answer; each replayed step as it runs
+  (`status: "step"`); the replay; and the check (correct, bucket). A format fix is its own
+  repair, replay and check. The last event is `end`, with `graph.outcome()`.
+- `mode="full"` runs the three diagnosers live. `mode="fast"` loads the saved diagnoses and vote
+  from `demo/saved/task_<id>.json` (sent with `saved: true`) and runs repair, replay and check live.
+  Saved states exist for the three tasks in [demo/sample_inputs.json](demo/sample_inputs.json):
+  759 (the vote finds step 1; code fix, then format fix), 575 (code repair), 643 (format fix).
+- Errors are events with `status: "error"` and a message, never exceptions: Ollama not running or
+  dropping mid-run, a model missing or not at its frozen ID, a missing trace or saved file.
+- Environment: `OLLAMA_HOST` (default `http://localhost:11434`) and `AGENTREPLAY_TRACES`, the
+  folder with the worker's `trace_<id>.json` files (default: the dev pilot run folder). See
+  [.env.example](.env.example).
 
 ## Analyze the results
 ```
