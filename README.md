@@ -44,8 +44,9 @@ We assume:
 - [x] Baselines: restart, error-only repair, teacher-restart; format check on baseline outputs
 - [x] Diagnoser (forward / backward prompt) → repair → replay, single attempt
 - [x] Held-out worker run (180 questions)
-- [x] LangGraph loop: diagnose (3-agent voting) → repair → replay → check (voting rule: in progress)
-- [ ] Evaluation and demo
+- [x] LangGraph loop: diagnose (3-agent voting) → repair → replay → check
+- [x] Held-out evaluation of the loop (oracle cap 1 and 3, harm mode)
+- [ ] Held-out baselines, analysis tables and the demo UI
 
 How we address the TA's proposal feedback: [docs/ta_feedback.md](docs/ta_feedback.md).
 
@@ -266,3 +267,19 @@ committed: [data/README.md](data/README.md).
   method's 9/19. Details: `results/baselines/qwen3-8b_20261106-0703/README.md`.
 
 
+- Repair loop with voting (`agentreplay/graph.py`: three diagnoses, 2-of-3 vote, repair, replay,
+  check; prompts v3, frozen teacher and worker IDs, Colab T4). Rows and summaries are in
+  `results/graph/`:
+  - Dev, oracle, attempt cap 1 (2026-12-01, Ollama 0.40.19, a validation run before the version
+    pin): 10/19 recovered (4 by code repair, 6 by format fixes), 2 abstained at the vote, 11.4k
+    tokens per task. The vote adds task 759 over v3's single diagnoser (checked by hand: genuine).
+  - **Held-out, oracle, attempt cap 1** (the primary metric; 2026-12-02, Ollama 0.40.16): **11/50
+    recovered (22%)**: 6 by code repair and 5 by format fixes. 14/50 (28%) abstained at the vote.
+    Per task: 9.4k tokens, 5.0 LLM calls, 40 s.
+  - Held-out, oracle, attempt cap 3 (the upper bound; extends the cap-1 run): 12/50 (24%). The one
+    extra recovery is task 124, by code repair at attempt 3. Per task: 15.0k tokens, 8.3 LLM calls,
+    78 s.
+  - Held-out, harm mode (50 failed + 50 correct runs, seed 0; not told which runs failed): 73/100
+    abstained at the vote and 27 were repaired (11 correct runs, 16 failed runs). 2 failed runs were
+    fixed (522, 554) and no correct run was broken, so 50 → 52 of 100 correct. 6.7k tokens and 24 s per task.
+  - The baselines have not been run on held-out yet, so there is no held-out comparison so far.
