@@ -1,6 +1,6 @@
 # Labeling guide: earliest faulty step
 
-Version 0.1 (draft, 2026-11-11). Freeze it as v1.0 after the practice round; do not change it once evaluation labeling starts.
+Version 1.0 (frozen 2026-12-02 after the practice round; see Changes in v1.0). Don't change it while evaluation labeling is under way; record any later change in `CHANGES.md`.
 
 These labels are the human ground truth for **RQ2** (how well each diagnoser localizes the faulty step) and give the failure category for **RQ3**. Both authors label the same failed traces **independently**. Cohen's kappa is computed on those independent labels; disagreements are settled afterwards.
 
@@ -8,10 +8,10 @@ These labels are the human ground truth for **RQ2** (how well each diagnoser loc
 
 | Round | Traces | When |
 |---|---|---|
-| Practice | 5 failed **dev** traces from the pilot | Now. Compare, discuss, fix this guide, freeze v1.0. |
+| Practice | 5 failed **dev** traces from the pilot | Done: compared, agreed labels added to `labels/dev_key.csv`, guide frozen as v1.0. |
 | Evaluation | ~50 failed **held-out** traces | After the diagnosis and repair prompts are frozen (Nov 20), so the labels cannot shape the prompts. |
 
-The dev split has only 19 pilot failures, so the ~50 evaluation traces have to come from the held-out run (about 180 × 38% ≈ 68 failures).
+The dev split has only 19 pilot failures, so the evaluation traces come from the held-out run: it has 50 failures (27.8% of 180), and all 50 are labeled.
 
 ## What you record
 
@@ -74,10 +74,18 @@ A quick test: if this one step had been done correctly and the agent carried on 
 | The code computed the right value, but the final answer rounds it wrongly | `FINAL`, category `format` |
 | Code rounded too early, which changed later results | The step that rounded |
 | Right values, but prose instead of `@key[value]`, or wrong keys | `FINAL`, category `format` |
+| Right values and only the answer's format is wrong, even though a code step built that answer (e.g. it printed `@key` and the value with no brackets) | `FINAL`, category `format`, not that step (v1.0) |
 | A multi-part answer with some parts wrong | The earliest step behind any wrong part |
-| The gold answer looks wrong, or the question is ambiguous | `NONE`, category `benchmark_issue`; explain in notes |
+| No sensible reading of the question gives the gold answer (the gold looks wrong, or the question can't be answered as asked) | `NONE`, category `benchmark_issue`, not a step, even if a step also looks wrong (v1.0); explain in notes |
 
 Decide together, after labeling, whether `benchmark_issue` traces are excluded from RQ2 accuracy, and record the decision in `CHANGES.md`.
+
+## Changes in v1.0
+
+Agreed by both labelers after the practice round (5 dev traces):
+
+1. **Format built by a code step.** If the values are right and only the answer's format is wrong, the label is `FINAL`, `format`, even when a code step built that answer (as in task 643).
+2. **A gold answer no reading supports.** If no sensible reading of the question gives the gold answer, the label is `NONE`, `benchmark_issue`, instead of a step (as in task 252).
 
 ## Categories (RQ3)
 
@@ -91,7 +99,7 @@ One category per trace: the category of the faulty step.
 | `code_error` | An exception or bug the agent never fixed |
 | `format` | Right values, wrong final-answer format, key or precision (label `FINAL`) |
 | `budget` | All steps reasonable, but the run ran out of steps (label `NONE`) |
-| `benchmark_issue` | The gold answer is wrong or the question is ambiguous (label `NONE`) |
+| `benchmark_issue` | No sensible reading of the question gives the gold answer (label `NONE`) |
 
 The pilot's automatic `failure_type` (`wrong_value`, `bad_format`, `no_answer(max_steps)`) describes how a run ended. Your category describes why it failed, so the two often differ: a `bad_format` run can come from a `data_handling` mistake.
 

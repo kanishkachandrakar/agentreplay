@@ -13,3 +13,8 @@ task_id,labeler,faulty_step,category,confidence,ambiguous_reason,notes,minutes
 590,CL-KC,1,code_error,unsure,"step 1 raises a feature-column KeyError; step 3 fixes the feature names and then raises the target-column KeyError that persists","column names have trailing spaces and the target column is never matched; fix: data.columns = data.columns.str.strip() and use the exact feature and target names",
 254,CL-KC,FINAL,format,sure,,"right countries at step 0, but the answer is a Python list: @outlier_countries['Kuwait', 'Saudi Arabia']; fix: @outlier_countries[Kuwait, Saudi Arabia]",
 28,CL-KC,6,data_handling,sure,,"step 6 escapes the earlier .mean() error but averages only age/bmi/children/charges, leaving out the already-numeric sex and smoker; fix: average all six numeric columns and write each as @mean_x[...] to four decimals (format also lists region, but GOLD omits it)",
+759,KC-SR,1,data_handling,sure,,"uses obs_value (Celsius) instead of TMAX_F named in the question; fix: use TMAX_F",
+649,KC-SR,2,method,sure,,"divides by n, which gives the population SD; fix: divide by n - 1 for the sample SD",
+419,KC-SR,3,method,sure,,"default t-test pools the variances (p = 0.8448); fix: Welch's test with equal_var=False gives 0.8463",
+643,KC-SR,FINAL,format,sure,,"the four values are right but the answer has no brackets; fix: @key[value] with two decimals",
+252,KC-SR,NONE,benchmark_issue,sure,,"each country has one 1992 value, so skewness is undefined (NaN); the gold Afghanistan only comes from the first row",
