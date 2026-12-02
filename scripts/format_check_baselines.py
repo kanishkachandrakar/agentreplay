@@ -10,6 +10,7 @@ and without it.
 Usage (from the repo root, with Ollama running and qwen3:14b pulled):
     python -m scripts.format_check_baselines --dir <baselines folder>
     python -m scripts.format_check_baselines --dir <baselines folder> --routing_only   (no model calls)
+    python -m scripts.format_check_baselines --dir <held-out baselines folder> --split heldout
 
 <dir> holds <method>.jsonl and <method>/trace_<id>_a<n>.json for each baseline, as written by
 run_baselines. The traces are git-ignored, so point --dir at the Drive copy.
@@ -172,6 +173,11 @@ def table(result):
     return "\n".join(lines)
 
 
+def outside_split(rows, tasks_by_id, split):
+    """Task IDs in `rows` that are not in `split`."""
+    return sorted({r["task_id"] for r in rows if data.split_of(tasks_by_id[r["task_id"]]["file_name"]) != split})
+
+
 def routing_counts(base_dir, method, tasks_by_id):
     """How the format check would route each failed attempt (no model calls)."""
     counts = {}
@@ -194,6 +200,8 @@ def main():
     ap.add_argument("--expected_id", default=FROZEN_TEACHER["id"], help="frozen ID of the teacher")
     ap.add_argument("--host", default="http://localhost:11434")
     ap.add_argument("--routing_only", action="store_true", help="only count routing decisions; no model calls")
+    ap.add_argument("--split", default="dev", choices=("dev", "heldout"),
+                    help="the split the baselines ran on; held-out only when asked for explicitly")
     args = ap.parse_args()
 
     methods = args.methods or [m for m in METHODS if os.path.exists(os.path.join(args.dir, f"{m}.jsonl"))]
@@ -202,10 +210,9 @@ def main():
     qs = data.load(data.download())
     tasks_by_id = {q["id"]: q for q in qs}
     for method in methods:
-        heldout = {r["task_id"] for r in read_rows(os.path.join(args.dir, f"{method}.jsonl"))
-                   if data.split_of(tasks_by_id[r["task_id"]]["file_name"]) != "dev"}
-        if heldout:
-            raise SystemExit(f"{method} has held-out tasks {sorted(heldout)}; this check is for dev baselines.")
+        wrong = outside_split(read_rows(os.path.join(args.dir, f"{method}.jsonl")), tasks_by_id, args.split)
+        if wrong:
+            raise SystemExit(f"{method} has tasks outside the {args.split} split {wrong}; check --dir and --split.")
 
     if args.routing_only:
         for method in methods:
@@ -216,7 +223,7 @@ def main():
     print(f"Teacher {args.teacher} ID {digest[:12]} (frozen ID matches), num_ctx {args.teacher_ctx}, "
           f"Ollama {version}, prompts {PROMPT_VERSION}")
     teacher = OllamaLLM(model=args.teacher, host=args.host, num_ctx=args.teacher_ctx)  # temperature 0, as in run_repair
-    extra = {"teacher": args.teacher, "teacher_digest": digest, "teacher_ctx": args.teacher_ctx,
+    extra = {"split": args.split, "teacher": args.teacher, "teacher_digest": digest, "teacher_ctx": args.teacher_ctx,
              "ollama_version": version, "prompt_version": PROMPT_VERSION}
     for method in methods:
         run_checks(method, args.dir, tasks_by_id, teacher, extra)

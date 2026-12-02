@@ -8,7 +8,9 @@ import pandas as pd
 import pytest
 
 from agentreplay.agent import run_agent
-from scripts.format_check_baselines import compare, routing_counts, run_checks, table, with_format_check
+from agentreplay import data
+from scripts.format_check_baselines import (compare, outside_split, routing_counts, run_checks, table,
+                                            with_format_check)
 
 
 class ScriptedLLM:
@@ -156,3 +158,11 @@ def test_teacher_seconds_are_added_to_the_attempt_with_format_check():
               {"task_id": 2, "attempt": 1, "teacher_calls": 0, "correct_after": False, "harness_error": None}]
     rows, _ = with_format_check(attempts, checks)
     assert [(r["seconds"], r["llm_calls"], r["correct"]) for r in rows] == [(34.5, 3, True), (20.0, 2, False)]
+
+
+def test_outside_split_names_tasks_from_the_other_split():
+    names = {s: next(f"t{i}.csv" for i in range(1000) if data.split_of(f"t{i}.csv") == s) for s in ("dev", "heldout")}
+    tasks = {1: {"file_name": names["dev"]}, 2: {"file_name": names["heldout"]}}
+    rows = [{"task_id": 1}, {"task_id": 2}, {"task_id": 2}]
+    assert outside_split(rows, tasks, "dev") == [2]
+    assert outside_split(rows, tasks, "heldout") == [1]

@@ -297,3 +297,16 @@ def test_teacher_restart_rows_go_to_their_own_file(task, tmp_path):
     rows = [json.loads(x) for x in open(tmp_path / "teacher_restart.jsonl")]
     assert {r["method"] for r in rows} == {"teacher_restart"}
     assert (tmp_path / "teacher_restart" / "trace_1_a1.json").exists()
+
+
+def test_select_failed_tasks_for_heldout_only_when_asked():
+    qs = [{"id": i, "file_name": file_in("heldout"), "level": "easy"} for i in (1, 2)]
+    summary = {"per_task": [{"task_id": 1, "correct": False, "failure_type": "wrong_value"},
+                            {"task_id": 2, "correct": False, "failure_type": "bad_format"}]}
+    with pytest.raises(ValueError, match="held-out split, not dev"):
+        select_failed_tasks(summary, qs)                 # dev is the default
+    tasks, orig = select_failed_tasks(summary, qs, "heldout")
+    assert [t["id"] for t in tasks] == [1, 2] and orig == {1: "wrong_value", 2: "bad_format"}
+    qs[1]["file_name"] = file_in("dev")
+    with pytest.raises(ValueError, match="dev split, not held-out"):
+        select_failed_tasks(summary, qs, "heldout")

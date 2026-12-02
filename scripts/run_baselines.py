@@ -4,6 +4,10 @@ Usage (from the repo root, with Ollama running and qwen3:8b pulled):
     python -m scripts.run_baselines --method restart --attempts 5
     python -m scripts.run_baselines --method error_only --attempts 3 --traces_dir <folder with trace_*.json>
     python -m scripts.run_baselines --method teacher_restart --attempts 3      (needs qwen3:14b pulled)
+    python -m scripts.run_baselines --split heldout --method restart --attempts 3 --out <folder>
+
+--split defaults to dev; the held-out failures (from results/heldout/qwen3-8b_heldout) only run with an
+explicit --split heldout. error_only then needs --traces_dir pointing at the held-out traces.
 
 Each attempt appends one JSON row to <out>/<method>.jsonl and saves its full trace to
 <out>/<method>/trace_<id>_a<attempt>.json. Attempts run attempt-major (every task's attempt 1,
@@ -23,6 +27,9 @@ from agentreplay.scoring import score
 from scripts.run_pilot import failure_type
 
 PILOT_DIR = os.path.join("results", "pilot", "qwen3-8b_20261106-0703")
+HELDOUT_DIR = os.path.join("results", "heldout", "qwen3-8b_heldout")
+RUNS = {"dev": PILOT_DIR, "heldout": HELDOUT_DIR}  # the worker run whose failures each split's baselines retry
+SPLIT_NAMES = {"dev": "dev", "heldout": "held-out"}
 
 
 def read_rows(path):
@@ -32,16 +39,18 @@ def read_rows(path):
         return [json.loads(line) for line in f if line.strip()]
 
 
-def select_failed_tasks(summary, questions):
-    """Failed pilot tasks, in pilot order. Refuses any task outside the dev split."""
+def select_failed_tasks(summary, questions, split="dev"):
+    """Failed tasks of a worker run, in run order. Refuses any task outside `split` (dev unless asked)."""
     by_id = {q["id"]: q for q in questions}
     tasks, orig = [], {}
     for t in summary["per_task"]:
         if t["correct"]:
             continue
         q = by_id[t["task_id"]]
-        if data.split_of(q["file_name"]) != "dev":
-            raise ValueError(f"Task {q['id']} is in the held-out split; baselines are tuned on dev only.")
+        actual = data.split_of(q["file_name"])
+        if actual != split:
+            raise ValueError(f"Task {q['id']} is in the {SPLIT_NAMES[actual]} split, not {SPLIT_NAMES[split]}"
+                             + ("; baselines are tuned on dev only." if split == "dev" else "; check --pilot_dir."))
         tasks.append(q)
         orig[q["id"]] = t["failure_type"]
     return tasks, orig
@@ -171,9 +180,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--method", required=True, choices=METHODS)
     ap.add_argument("--attempts", type=int, default=3)
-    ap.add_argument("--pilot_dir", default=PILOT_DIR, help="folder with the pilot summary.json")
-    ap.add_argument("--traces_dir", default=None, help="folder with pilot trace_<id>.json (default: pilot_dir)")
-    ap.add_argument("--out", default=os.path.join("results", "baselines", os.path.basename(PILOT_DIR)))
+    ap.add_argument("--split", default="dev", choices=tuple(RUNS),
+                    help="dev (default) or heldout; held-out runs only when asked for explicitly")
+    ap.add_argument("--pilot_dir", default=None, help="worker run with summary.json (default: the split's run)")
+    ap.add_argument("--traces_dir", default=None, help="folder with that run's trace_<id>.json (default: pilot_dir)")
+    ap.add_argument("--out", default=None, help="default: results/baselines/<name of the worker run folder>")
     ap.add_argument("--model", default=None, help="default: the method's frozen model (METHOD_MODELS)")
     ap.add_argument("--expected_id", default=None, help="default: that model's frozen ID")
     ap.add_argument("--host", default="http://localhost:11434")
@@ -181,21 +192,26 @@ def main():
     ap.add_argument("--limit", type=int, default=None, help="only the first N failed tasks (smoke test)")
     args = ap.parse_args()
     args.model, args.expected_id = resolve_model(args.method, args.model, args.expected_id)
+    args.pilot_dir = args.pilot_dir or RUNS[args.split]
+    args.out = args.out or os.path.join("results", "baselines", os.path.basename(os.path.normpath(args.pilot_dir)))
 
     digest, version = check_model(args.model, args.expected_id, args.host)
-    print(f"{args.method}: {args.model} ID {digest[:12]} (frozen ID matches), Ollama {version}")
+    print(f"{args.method} ({args.split}): {args.model} ID {digest[:12]} (frozen ID matches), Ollama {version}")
 
     with open(os.path.join(args.pilot_dir, "summary.json")) as f:
         summary = json.load(f)
+    run_split = summary["report"].get("split", "dev")  # the dev pilot's summary predates the split field
+    if run_split != args.split:
+        raise SystemExit(f"{args.pilot_dir} is a {run_split} run, but --split is {args.split}.")
     pilot_model = summary["report"]["model"]
     if args.method != "teacher_restart" and pilot_model != args.model:
         raise ValueError(f"Pilot used {pilot_model}, not {args.model}.")
-    tasks, orig = select_failed_tasks(summary, data.load(data.download()))
+    tasks, orig = select_failed_tasks(summary, data.load(data.download()), args.split)
     tasks = tasks[: args.limit] if args.limit else tasks
     traces = (load_failed_traces(args.traces_dir or args.pilot_dir, tasks, pilot_model)
               if args.method == "error_only" else None)
 
-    extra = {"model": args.model, "model_digest": digest, "ollama_version": version,
+    extra = {"split": args.split, "model": args.model, "model_digest": digest, "ollama_version": version,
              "sampling": RETRY_SAMPLING, "max_steps": args.max_steps}
     result = run_attempts(args.method, tasks, args.attempts,
                           lambda seed: sampling_llm(args.model, seed, args.host), args.out,
