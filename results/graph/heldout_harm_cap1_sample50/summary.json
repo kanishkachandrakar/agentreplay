@@ -1,0 +1,46 @@
+{
+  "n_tasks": 100,
+  "mode": "harm",
+  "statuses": {
+    "answered": 19,
+    "cap_reached": 8,
+    "abstained": 73
+  },
+  "abstention_rate": 0.73,
+  "repaired": 27,
+  "mean_attempts": 0.27,
+  "mean_tokens": {
+    "diagnosis": 5372.25,
+    "repair": 600.66,
+    "replay": 687.3,
+    "total": 6660.21
+  },
+  "mean_llm_calls": {
+    "diagnosis": 3.01,
+    "repair": 0.34,
+    "replay": 0.39,
+    "total": 3.74
+  },
+  "mean_seconds": {
+    "diagnosis": 17.04,
+    "repair": 5.102,
+    "replay": 2.357,
+    "total": 24.499
+  },
+  "mean_tool_calls": 0.55,
+  "correct_before": 50,
+  "correct_after": 52,
+  "fixed": 2,
+  "broken": 0,
+  "unchanged": 98,
+  "net": 2,
+  "repaired_correct_runs": 11,
+  "repaired_failed_runs": 16,
+  "fixed_task_ids": [
+    522,
+    554
+  ],
+  "broken_task_ids": [],
+  "n_planned": 100,
+  "prompt_version": "harm-v1"
+}
