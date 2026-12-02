@@ -225,3 +225,18 @@ unrelated step-0 fix); 590 target column is constant.
 **Freeze decision** (rule in `CHANGES.md`): v3 has the highest single-attempt recovery (9/19 vs
 7/19 for v2 and 5/19 for v1), so v3 is the version to freeze. The tie-breakers were not needed;
 majority localization is 8/14 for both v2 and v3.
+
+## Repair loop with voting, dev oracle cap 1 (2026-12-01, prompts v3 frozen)
+Run: `results/graph/dev_oracle_cap1` (CHANGES.md, 2026-12-01). 10/19 recovered: 4 by code repair
+(575, 590, 649, 656) and 6 by format fixes (214, 254, 447, 451, 643, 759). 28 and 588 abstained at
+the vote. The only task v3's 14B forward run did not recover is 759.
+
+- **759 is a genuine recovery, checked by hand.** The vote (0, 1, 1) picked step 1 over 14B
+  forward's step 0. The step-1 repair computes the median and range of `TMAX_F` for each of
+  `obs_type == "TMAX"` and `"TMIN"`, which is what the question asks for (TMAX_F per observation
+  type). The replayed answer had the right values in quotes (`@@median_tmax["58.64"]`), so the
+  format fix removed the quotes and the doubled `@`. The gold has only `median_tmax` 58.64 and
+  `range_tmax` 125.82, and both are right after the step-1 repair. `median_tmin` and `range_tmin`
+  come out `nan` because the data has no TMIN rows, and the scorer does not score them.
+  759 counts as a format fix because the answer needed one, but the values come from the code repair.
+
