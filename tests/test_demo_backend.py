@@ -53,8 +53,10 @@ def test_format_fix_gets_its_own_repair_replay_check(task):
 
 
 def save_state(path, task):
-    """A finished full-mode state, saved the way run_graph saves it (no task or trace)."""
+    """A finished full-mode state, saved the way run_graph saves it (no task or trace). The diagnoses
+    have no seconds, like the committed demo/saved states (that run predates the seconds field)."""
     s = g.run_task(task, failed_trace(task), models({1: ScriptedLLM([FIX_RIGHT])}), "oracle", attempt_cap=1)
+    s["diagnoses"] = [{k: v for k, v in d.items() if k != "seconds"} for d in s["diagnoses"]]
     path.write_text(json.dumps({k: v for k, v in s.items() if k not in ("task", "trace")}))
     return s
 

@@ -77,6 +77,10 @@ def test_fast_run_completes(task, tmp_path):
     assert "The vote names step 1" in page
     assert any("🔴 Step 1" in e.label for e in at.expander)
     assert "Cost:" in page and "tokens" in page and "tool calls" in page
+    assert "s live (repair" in page and "n/a" not in page  # fast mode: the live repair and replay seconds
+    answers = [c for c in at.code if c.language == "text"]
+    assert any(c.value == f"@mean_f[{GOLD}]" for c in answers)  # answers are shown in full, wrapped
+    assert all(c.proto.wrap_lines for c in answers)
     labels = [s.label for s in at.status]
     assert labels[0].startswith("Diagnosis 1/3") and labels[0].endswith("(saved)") and labels[-1].startswith("Done")
     assert all(s.state == "complete" for s in at.status)

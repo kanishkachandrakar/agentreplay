@@ -107,6 +107,27 @@ def final_check(events):
 
 # ---- drawing -----------------------------------------------------------------------------------
 
+def show_answer(answer):
+    """A final answer in full: wrapped, not cut off (answers can be long or span several lines)."""
+    st.code(answer if answer is not None else "(none)", language="text", wrap_lines=True)
+
+
+def cost_line(outcome, saved):
+    """Tokens, LLM calls, tool calls and seconds. With saved diagnoses (fast mode) the diagnoses have
+    no live time, so the seconds are the live repair and replay (and the tokens and calls include the
+    saved diagnoses' cost from the frozen run)."""
+    secs = outcome["seconds"]
+    parts = [f"{outcome['tokens']['total']:,} tokens", f"{outcome['llm_calls']['total']} LLM calls",
+             f"{outcome['tool_calls']} tool calls"]
+    if secs["total"] is not None and not saved:
+        parts.append(f"{secs['total']:.1f} s")
+    else:
+        live = round((secs.get("repair") or 0) + (secs.get("replay") or 0), 1)
+        parts.append(f"{live:.1f} s live (repair {secs.get('repair') or 0:.1f} s, replay {secs.get('replay') or 0:.1f} s)")
+    text = "Cost: " + " · ".join(parts)
+    return text + (" · diagnoses saved: their tokens and calls are from the frozen run" if saved else "")
+
+
 def badge_saved():
     st.badge(SAVED_BADGE, icon=":material/inventory_2:", color="violet")
 
@@ -133,11 +154,11 @@ def draw_failed_run(task, trace, decision):
             if s.get("error"):
                 st.error(s["error"][:1000])
     answer = trace.get("final_answer")
-    text = f"`{answer}`" if answer else f"none ({trace.get('stop_reason')})"
     if decision == "FINAL":
-        st.markdown(f":red[🔴 **Final answer** (faulty, the vote's pick): {text}]")
+        st.markdown(":red[🔴 **Final answer** (faulty, the vote's pick):]")
     else:
-        st.markdown(f"**Final answer:** {text}")
+        st.markdown("**Final answer:**")
+    show_answer(answer if answer else f"none ({trace.get('stop_reason')})")
 
 
 def draw_progress(events, running):
@@ -196,9 +217,11 @@ def draw_repairs(events, trace):
             else:
                 before = trace.get("final_answer")
             left.markdown("**Answer before**")
-            left.code(before or "(none)", language="text")
+            with left:
+                show_answer(before)
             right.markdown("**Repaired answer**")
-            right.code(p.get("repaired_answer") or "", language="text")
+            with right:
+                show_answer(p.get("repaired_answer"))
 
 
 def draw_replay(events):
@@ -218,7 +241,8 @@ def draw_replay(events):
     for e in of(events, "replay"):
         if e["payload"].get("replayed"):
             name = "Format fix answer" if e["payload"]["format_fix"] else "Replayed answer"
-            st.markdown(f"**{name}:** `{e['payload'].get('final_answer')}`")
+            st.markdown(f"**{name}:**")
+            show_answer(e["payload"].get("final_answer"))
 
 
 def draw_verdict(events, task):
@@ -227,9 +251,10 @@ def draw_verdict(events, task):
         st.subheader("Verdict")
         bucket = {"code": "code repair", "final_answer": "format fix", "abstain": "abstained"}.get(chk["bucket"], chk["bucket"])
         if chk.get("correct"):
-            st.success(f"Recovered by a {bucket}. Final answer: `{chk['final_answer']}`")
+            st.success(f"Recovered by a {bucket}. Final answer:")
         else:
-            st.error(f"Not recovered ({bucket}; {chk.get('failure_type')}). Final answer: `{chk['final_answer']}`")
+            st.error(f"Not recovered ({bucket}; {chk.get('failure_type')}). Final answer:")
+        show_answer(chk["final_answer"])
         gold = task.get("gold") or {}
         st.markdown("**Gold answer** (shown only after scoring): "
                     + ", ".join(f"`@{k}[{v}]`" for k, v in gold.items()))
@@ -237,12 +262,8 @@ def draw_verdict(events, task):
         st.subheader("Verdict")
         st.warning("The vote abstained, so nothing was repaired: not recovered.")
     if end:
-        o = end[0]["payload"]["outcome"]
-        secs = o["seconds"]["total"]
-        st.caption(f"Cost: {o['tokens']['total']:,} tokens · {o['llm_calls']['total']} LLM calls · "
-                   f"{o['tool_calls']} tool calls · " + (f"{secs:.1f} s" if secs is not None else "seconds n/a")
-                   + (" (diagnoses saved, so their cost is from the frozen run)" if any(
-                       e["payload"].get("saved") for e in of(events, "diagnose")) else ""))
+        saved = any(e["payload"].get("saved") for e in of(events, "diagnose"))
+        st.caption(cost_line(end[0]["payload"]["outcome"], saved))
 
 
 def draw_main(task, trace, events, mode, running):
