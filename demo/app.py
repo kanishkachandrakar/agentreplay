@@ -247,7 +247,8 @@ def draw_verdict(events, task):
 
 def draw_main(task, trace, events, mode, running):
     st.markdown(f"**Question (task {task['id']}, {task.get('level')}):** {task['question']}")
-    st.caption(f"Constraints: {task.get('constraints')}  \nRequired format: {task.get('format')}")
+    st.caption(f"Constraints: {task.get('constraints')}")
+    st.caption(f"Required format: {task.get('format')}")
     votes = of(events, "vote")
     draw_failed_run(task, trace, votes[0]["payload"]["decision"] if votes else None)
     if events or running:
