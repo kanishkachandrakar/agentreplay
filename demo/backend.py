@@ -27,7 +27,8 @@ An error is an event, never an exception: run_live returns {"ok": False, ...} af
 
 Environment:
     OLLAMA_HOST         default http://localhost:11434 (a bare host:port gets http://)
-    AGENTREPLAY_TRACES  folder with the worker's trace_<id>.json (default: the dev pilot run folder)
+    AGENTREPLAY_TRACES  folder with the worker's trace_<id>.json (default: demo/traces, the committed
+                        dev pilot traces of the demo tasks)
 
 Usage (from the repo root):  python -m demo.backend 575 --mode fast
 """
@@ -42,11 +43,13 @@ import requests
 from agentreplay import data, graph as g
 from agentreplay.agent import OllamaLLM
 from agentreplay.baselines import FROZEN_TEACHER, FROZEN_WORKER, check_model
-from scripts.run_baselines import PILOT_DIR, load_failed_traces
+from scripts.run_baselines import load_failed_traces
 from scripts.run_graph import make_models
 
 DEFAULT_HOST = "http://localhost:11434"
-SAVED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "saved")
+DEMO_DIR = os.path.dirname(os.path.abspath(__file__))
+SAVED_DIR = os.path.join(DEMO_DIR, "saved")
+TRACES_DIR = os.path.join(DEMO_DIR, "traces")  # the dev pilot traces of the demo tasks, committed
 MODES = ("full", "fast")
 REQUIRED = (FROZEN_WORKER, FROZEN_TEACHER)
 CLIP = 2000  # characters of a step's output or error sent to the UI
@@ -58,7 +61,7 @@ def ollama_host():
 
 
 def traces_dir():
-    return os.environ.get("AGENTREPLAY_TRACES") or PILOT_DIR
+    return os.environ.get("AGENTREPLAY_TRACES") or TRACES_DIR
 
 
 def _clip(text):

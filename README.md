@@ -233,7 +233,7 @@ or from the shell: `python -m demo.backend 759 --mode fast [--warmup]`.
 - Errors are events with `status: "error"` and a message, never exceptions: Ollama not running or
   dropping mid-run, a model missing or not at its frozen ID, a missing trace or saved file.
 - Environment: `OLLAMA_HOST` (default `http://localhost:11434`) and `AGENTREPLAY_TRACES`, the
-  folder with the worker's `trace_<id>.json` files (default: the dev pilot run folder). See
+  folder with the worker's `trace_<id>.json` files (default: `demo/traces/`, the committed dev pilot traces of the demo tasks). See
   [.env.example](.env.example).
 
 ## Analyze the results

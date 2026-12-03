@@ -9,3 +9,5 @@ requests
 pytest
 # the repair loop (agentreplay/graph.py); exact pin, released 2026-11-05
 langgraph==1.2.20
+# the demo UI (demo/app.py); exact pin, released 2026-11-05
+streamlit==1.67.0

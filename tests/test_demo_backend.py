@@ -142,7 +142,7 @@ def test_host_and_traces_from_the_environment(monkeypatch):
     monkeypatch.delenv("OLLAMA_HOST", raising=False)
     monkeypatch.delenv("AGENTREPLAY_TRACES", raising=False)
     assert backend.ollama_host() == "http://localhost:11434"
-    assert backend.traces_dir() == backend.PILOT_DIR
+    assert backend.traces_dir() == backend.TRACES_DIR and backend.TRACES_DIR.endswith("demo/traces")
     monkeypatch.setenv("OLLAMA_HOST", "10.0.0.5:11434/")
     monkeypatch.setenv("AGENTREPLAY_TRACES", "/drive/traces")
     assert backend.ollama_host() == "http://10.0.0.5:11434" and backend.traces_dir() == "/drive/traces"
