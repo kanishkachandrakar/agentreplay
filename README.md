@@ -61,7 +61,8 @@ scripts/       run_pilot.py, run_baselines.py, run_repair.py, inspect_repair.py,
                show_trace.py, agreement.py, localization.py, format_check_baselines.py,
                run_graph.py, demo_latency.py, analyze.py
 demo/          backend.py (the live demo's backend), saved/ (diagnoses for fast mode), sample_inputs.json
-notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb, heldout_and_teacher.ipynb, graph.ipynb (Colab)
+notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb, heldout_and_teacher.ipynb, graph.ipynb,
+               demo_server.ipynb (Colab)
 docs/          labeling_guide.md, label_sheet_template.csv, ta_feedback.md,
                prompt_log.md (prompt versions and dev results), demo_latency.md (laptop timings)
 tests/         unit tests, no GPU needed (python -m pytest tests -q)
@@ -185,6 +186,28 @@ models = g.Models(diagnosers=[(teacher, "forward"), (teacher, "backward"), (work
 state = g.run_task(task, trace, models, mode="oracle", attempt_cap=3)
 state["status"], g.outcome(state)
 ```
+
+## Demo setup
+The demo's models run on a Colab T4, reached from the Mac through a tunnel. The Mac is the fallback.
+
+1. About 30 minutes before the slot, open [notebooks/demo_server.ipynb](notebooks/demo_server.ipynb)
+   in Colab (T4 GPU) and run it top to bottom. It installs Ollama 0.40.16 as `graph.ipynb` does,
+   pulls both models, checks the frozen IDs, opens a free Cloudflare quick tunnel and sends one
+   warm-up prompt to each model through it. No GitHub token is needed.
+2. On the Mac, use the URL the notebook prints in large text:
+   ```
+   export OLLAMA_HOST=https://<random>.trycloudflare.com
+   python -m demo.backend 575 --mode fast     # check_ollama() runs first
+   ```
+3. Leave the notebook's last cell (the heartbeat) running and its tab open until the demo is over.
+   Afterwards: Runtime → Disconnect and delete runtime.
+
+**If the tunnel fails**, use Ollama on the Mac: `export OLLAMA_HOST=http://localhost:11434`. The fast
+path takes about 4.5 min per task there. Run `backend.warmup()` first.
+
+The tunnel URL is public and has no password, so don't share it. It changes whenever the tunnel
+restarts. Cloudflare ends a request that gets no answer within about 100 s, which is why the
+notebook warms both models up first.
 
 ## Demo backend
 [demo/backend.py](demo/backend.py) runs one task through the loop live for the demo UI. It calls
