@@ -121,7 +121,7 @@ class Tags:
 
 def test_check_ollama_ids(monkeypatch):
     def tags(digests):
-        def get(url, timeout):
+        def get(url, timeout, headers=None):
             if url.endswith("/api/version"):
                 return Tags({"version": "0.40.16"})
             return Tags({"models": [{"name": n, "digest": d} for n, d in digests.items()]})
@@ -162,3 +162,47 @@ def test_missing_trace_message_names_the_folder_and_the_fix(task, tmp_path, monk
     monkeypatch.setenv("AGENTREPLAY_TRACES", str(tmp_path))
     with pytest.raises(FileNotFoundError, match=r"No trace_1\.json in .*AGENTREPLAY_TRACES"):
         backend.load_trace(task)
+
+
+class Captured:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def json(self):
+        return self.payload
+
+    def raise_for_status(self):
+        pass
+
+
+@pytest.mark.parametrize("host, ngrok", [
+    ("https://ab12-34-56.ngrok-free.app", True),
+    ("https://demo.ngrok-free.dev", True),
+    ("https://x.ngrok.io/", True),
+    ("http://localhost:11434", False),
+    ("localhost:11434", False),
+    ("https://abc.trycloudflare.com", False),
+    ("https://ngrok-free.app.evil.example", False),
+])
+def test_ngrok_header_only_for_ngrok_hosts(monkeypatch, host, ngrok):
+    from agentreplay.agent import OllamaLLM, ollama_headers
+    from agentreplay.baselines import check_model
+    want = {"ngrok-skip-browser-warning": "true"} if ngrok else {}
+    assert ollama_headers(host) == want
+    sent = []
+
+    def post(url, json, headers, timeout):
+        sent.append(headers)
+        return Captured({"message": {"content": "OK"}})
+
+    def get(url, timeout, headers=None):
+        sent.append(headers)
+        if url.endswith("/api/version"):
+            return Captured({"version": "0.40.16"})
+        return Captured({"models": [{"name": "qwen3:8b", "digest": "500a1f067a9f" + "0" * 52}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", get)
+    OllamaLLM(host=host).chat([{"role": "user", "content": "hi"}])
+    check_model("qwen3:8b", "500a1f067a9f", host)
+    assert sent == [want] * 3  # the chat call, /api/tags and /api/version

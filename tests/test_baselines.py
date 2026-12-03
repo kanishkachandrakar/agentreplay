@@ -155,7 +155,7 @@ class FakeResponse:
 
 
 def fake_ollama(monkeypatch, digest):
-    def get(url, timeout):
+    def get(url, timeout, headers=None):
         if url.endswith("/api/tags"):
             return FakeResponse({"models": [{"name": "qwen3:8b", "model": "qwen3:8b", "digest": digest}]})
         return FakeResponse({"version": "0.9.0"})

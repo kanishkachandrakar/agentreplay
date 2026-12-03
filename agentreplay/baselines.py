@@ -23,7 +23,7 @@ import time
 
 import requests
 
-from .agent import OllamaLLM, continue_agent, initial_messages, new_trace
+from .agent import OllamaLLM, continue_agent, initial_messages, new_trace, ollama_headers
 from .executor import Executor
 from .scoring import extract
 
@@ -52,7 +52,8 @@ def check_model(model=FROZEN_WORKER["model"], expected_id=FROZEN_WORKER["id"],
     `ollama list` shows the first 12 characters of the model digest as its ID.
     With expected_id=None the ID is only looked up, not checked (used for the teacher models).
     """
-    models = requests.get(f"{host}/api/tags", timeout=30).json().get("models", [])
+    headers = ollama_headers(host)
+    models = requests.get(f"{host}/api/tags", headers=headers, timeout=30).json().get("models", [])
     match = [m for m in models if model in (m.get("name"), m.get("model"))]
     if not match:
         raise RuntimeError(f"Ollama has no model named {model!r}. Run: ollama pull {model}")
@@ -60,7 +61,7 @@ def check_model(model=FROZEN_WORKER["model"], expected_id=FROZEN_WORKER["id"],
     if expected_id is not None and not digest.startswith(expected_id):
         raise RuntimeError(f"{model} has ID {digest[:12]}, but the frozen ID is {expected_id}. "
                            "The tag was updated upstream; do not run baselines on this model.")
-    version = requests.get(f"{host}/api/version", timeout=30).json().get("version")
+    version = requests.get(f"{host}/api/version", headers=headers, timeout=30).json().get("version")
     return digest, version
 
 

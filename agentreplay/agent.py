@@ -5,6 +5,7 @@ the diagnosers will read later. Gold answers are never given to the model.
 """
 import re
 import time
+from urllib.parse import urlparse
 
 import requests
 
@@ -29,6 +30,19 @@ CODE_RE = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.DOTALL)
 FINAL_RE = re.compile(r"FINAL ANSWER:\s*(.*)", re.DOTALL | re.IGNORECASE)
 
 
+NGROK_DOMAINS = ("ngrok-free.app", "ngrok-free.dev", "ngrok.app", "ngrok.dev", "ngrok.io")
+
+
+def ollama_headers(host):
+    """Extra HTTP headers for an Ollama host. An ngrok URL (the demo's tunnel to Colab) gets
+    ngrok-skip-browser-warning, so ngrok's free-tier browser warning page doesn't block API calls.
+    Any other host gets none, so local and Colab runs send exactly what they did before."""
+    name = (urlparse(host if "://" in host else "http://" + host).hostname or "").lower()
+    if any(name == d or name.endswith("." + d) for d in NGROK_DOMAINS):
+        return {"ngrok-skip-browser-warning": "true"}
+    return {}
+
+
 class OllamaLLM:
     """Minimal client for a local Ollama server (no API key)."""
 
@@ -42,6 +56,7 @@ class OllamaLLM:
             f"{self.host}/api/chat",
             json={"model": self.model, "messages": messages, "stream": False,
                   "think": False, "options": self.options},
+            headers=ollama_headers(self.host),
             timeout=600,
         )
         r.raise_for_status()
