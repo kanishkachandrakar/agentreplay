@@ -1,8 +1,8 @@
 {
   "source": "results/graph/dev_oracle_cap1 (dev split, oracle mode, attempt cap 1); saved states in demo/saved/",
   "tasks": [
-    {"task_id": 759, "description": "The vote (0, 1, 1) finds step 1, which 14B forward alone missed; the code fix's answer is malformed, so a format fix follows and the task is recovered."},
     {"task_id": 575, "description": "All three diagnosers name step 3 (method); the teacher rewrites that step and the replayed run is correct (code repair)."},
-    {"task_id": 643, "description": "All three diagnosers say FINAL: only the answer's format is wrong, so the teacher rewrites the final answer (format fix)."}
+    {"task_id": 643, "description": "All three diagnosers say FINAL: only the answer's format is wrong, so the teacher rewrites the final answer (format fix)."},
+    {"task_id": 759, "description": "On the dev run (Ollama 0.40.19) the vote (0, 1, 1) found step 1 and the task was recovered (code fix, then format fix); on the pinned Ollama 0.40.16 it is not: the repair keeps obs_value and the answer stays wrong."}
   ]
 }

@@ -234,8 +234,8 @@ Expected output:
   Local URL: http://localhost:8501
 ```
 The browser opens the page. The sidebar shows a green Ollama box ("Ollama 0.40.16 at …: qwen3:8b
-500a1f067a9f, qwen3:14b bdbd181c33f2 (frozen IDs)") and the host in use. Pick a task (759, 575 or
-643) and a mode, press **Warm up** once, then **Run**. **fast** shows the saved diagnoses and vote
+500a1f067a9f, qwen3:14b bdbd181c33f2 (frozen IDs)") and the host in use. Pick a task (575, the default;
+643; or 759) and a mode, press **Warm up** once, then **Run**. **fast** shows the saved diagnoses and vote
 with a "saved from the frozen run" badge and runs repair, replay and check live. **full** also runs
 the three diagnoses live. The page shows each phase with a spinner, then a check mark and its
 seconds. It also shows the diagnosis and vote cards, the repair next to the original step, the
@@ -280,7 +280,8 @@ or from the shell: `python -m demo.backend 759 --mode fast [--warmup]`.
 - `mode="full"` runs the three diagnosers live. `mode="fast"` loads the saved diagnoses and vote
   from `demo/saved/task_<id>.json` (sent with `saved: true`) and runs repair, replay and check live.
   Saved states exist for the three tasks in [demo/sample_inputs.json](demo/sample_inputs.json):
-  759 (the vote finds step 1; code fix, then format fix), 575 (code repair), 643 (format fix).
+  575 (code repair), 643 (format fix) and 759 (recovered on the dev run with Ollama 0.40.19,
+  not on the pinned 0.40.16).
 - Errors are events with `status: "error"` and a message, never exceptions: Ollama not running or
   dropping mid-run, a model missing or not at its frozen ID, a missing trace or saved file.
 - Environment: `OLLAMA_HOST` (default `http://localhost:11434`) and `AGENTREPLAY_TRACES`, the

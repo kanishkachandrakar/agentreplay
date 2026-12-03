@@ -60,7 +60,8 @@ def test_page_loads(task, tmp_path):
     assert not at.exception
     assert UP["message"] in at.sidebar.success[0].value
     assert "Mean temperature in Fahrenheit?" in texts(at)
-    assert [o for o in at.sidebar.radio(key="task").options] == ["Task 759", "Task 575", "Task 643"]
+    assert list(at.sidebar.radio(key="task").options) == ["Task 575", "Task 643", "Task 759"]
+    assert at.sidebar.radio(key="task").value == 575  # the default
     assert at.button(key="run").disabled is False
     assert len(at.expander) == 2  # the failed run's two steps, collapsed until the vote names one
 
@@ -91,10 +92,10 @@ def test_ollama_down_message(task, tmp_path):
 
 
 def test_missing_trace_is_a_message_not_a_stack_trace(task, tmp_path):
-    err = FileNotFoundError("No pilot traces in demo/traces for tasks [759].")
+    err = FileNotFoundError("No trace_575.json in demo/traces.")
     at = app(fake_backend(task, tmp_path, trace_error=err))
     assert not at.exception
-    assert any("Can't load task 759" in e.value and "No pilot traces" in e.value for e in at.error)
+    assert any("Can't load task 575" in e.value and "No trace_575.json" in e.value for e in at.error)
 
 
 def test_ollama_dropping_mid_run_shows_the_message(task, tmp_path):

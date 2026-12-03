@@ -152,7 +152,7 @@ def test_host_and_traces_from_the_environment(monkeypatch):
 def test_sample_inputs_have_saved_states():
     with open("demo/sample_inputs.json") as f:
         samples = json.load(f)["tasks"]
-    assert [s["task_id"] for s in samples] == [759, 575, 643]
+    assert [s["task_id"] for s in samples] == [575, 643, 759]  # 575 first: the default
     for s in samples:
         saved = backend.load_saved(s["task_id"])
         assert s["description"] and saved["vote"]["decision"] is not None and len(saved["diagnoses"]) == 3
