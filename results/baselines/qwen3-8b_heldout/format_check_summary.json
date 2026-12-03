@@ -1,0 +1,254 @@
+{
+  "restart": {
+    "without_format_check": {
+      "n_tasks": 50,
+      "complete_attempts": 3,
+      "recovery_attempt_1": 0.14,
+      "mean_single_attempt_recovery": 0.16,
+      "recovery_within_k": {
+        "1": 0.14,
+        "2": 0.2,
+        "3": 0.24
+      },
+      "mean_cost_per_attempt": {
+        "tokens": 5561.827,
+        "completion_tokens": 739.327,
+        "llm_calls": 4.933,
+        "tool_calls": 4.06,
+        "steps": 4.067,
+        "seconds": 28.227
+      },
+      "recovery_within_k_by_orig_failure_type": {
+        "bad_format": {
+          "n": 5,
+          "recovered": 2
+        },
+        "no_answer(max_steps)": {
+          "n": 9,
+          "recovered": 2
+        },
+        "wrong_value": {
+          "n": 36,
+          "recovered": 8
+        }
+      },
+      "unresolved_harness_errors": 0
+    },
+    "with_format_check": {
+      "n_tasks": 50,
+      "complete_attempts": 3,
+      "recovery_attempt_1": 0.16,
+      "mean_single_attempt_recovery": 0.213,
+      "recovery_within_k": {
+        "1": 0.16,
+        "2": 0.26,
+        "3": 0.32
+      },
+      "mean_cost_per_attempt": {
+        "tokens": 5785.273,
+        "completion_tokens": 755.713,
+        "llm_calls": 5.073,
+        "tool_calls": 4.06,
+        "steps": 4.067,
+        "seconds": 30.402
+      },
+      "recovery_within_k_by_orig_failure_type": {
+        "bad_format": {
+          "n": 5,
+          "recovered": 4
+        },
+        "no_answer(max_steps)": {
+          "n": 9,
+          "recovered": 2
+        },
+        "wrong_value": {
+          "n": 36,
+          "recovered": 10
+        }
+      },
+      "unresolved_harness_errors": 0
+    },
+    "format_check": {
+      "failed_attempts_checked": 126,
+      "failed_attempts_unchecked": 0,
+      "routed_to_final_repair": 16,
+      "routing_reasons": {
+        "format_only": 16,
+        "not_format_only": 9,
+        "well_formed": 81,
+        "no_answer": 20
+      },
+      "repaired_answer_passes_format": 12,
+      "recovered_by_format_check": 8,
+      "teacher_tokens": 33517
+    }
+  },
+  "error_only": {
+    "without_format_check": {
+      "n_tasks": 50,
+      "complete_attempts": 3,
+      "recovery_attempt_1": 0.12,
+      "mean_single_attempt_recovery": 0.16,
+      "recovery_within_k": {
+        "1": 0.12,
+        "2": 0.22,
+        "3": 0.26
+      },
+      "mean_cost_per_attempt": {
+        "tokens": 7562.52,
+        "completion_tokens": 863.4,
+        "llm_calls": 5.513,
+        "tool_calls": 4.713,
+        "steps": 4.713,
+        "seconds": 32.286
+      },
+      "recovery_within_k_by_orig_failure_type": {
+        "bad_format": {
+          "n": 5,
+          "recovered": 0
+        },
+        "no_answer(max_steps)": {
+          "n": 9,
+          "recovered": 2
+        },
+        "wrong_value": {
+          "n": 36,
+          "recovered": 11
+        }
+      },
+      "unresolved_harness_errors": 0
+    },
+    "with_format_check": {
+      "n_tasks": 50,
+      "complete_attempts": 3,
+      "recovery_attempt_1": 0.2,
+      "mean_single_attempt_recovery": 0.247,
+      "recovery_within_k": {
+        "1": 0.2,
+        "2": 0.32,
+        "3": 0.36
+      },
+      "mean_cost_per_attempt": {
+        "tokens": 7841.12,
+        "completion_tokens": 871.587,
+        "llm_calls": 5.667,
+        "tool_calls": 4.713,
+        "steps": 4.713,
+        "seconds": 33.245
+      },
+      "recovery_within_k_by_orig_failure_type": {
+        "bad_format": {
+          "n": 5,
+          "recovered": 2
+        },
+        "no_answer(max_steps)": {
+          "n": 9,
+          "recovered": 3
+        },
+        "wrong_value": {
+          "n": 36,
+          "recovered": 13
+        }
+      },
+      "unresolved_harness_errors": 0
+    },
+    "format_check": {
+      "failed_attempts_checked": 126,
+      "failed_attempts_unchecked": 0,
+      "routed_to_final_repair": 18,
+      "routing_reasons": {
+        "format_only": 18,
+        "not_format_only": 10,
+        "well_formed": 68,
+        "no_answer": 30
+      },
+      "repaired_answer_passes_format": 16,
+      "recovered_by_format_check": 13,
+      "teacher_tokens": 41790
+    }
+  },
+  "teacher_restart": {
+    "without_format_check": {
+      "n_tasks": 50,
+      "complete_attempts": 3,
+      "recovery_attempt_1": 0.3,
+      "mean_single_attempt_recovery": 0.32,
+      "recovery_within_k": {
+        "1": 0.3,
+        "2": 0.4,
+        "3": 0.44
+      },
+      "mean_cost_per_attempt": {
+        "tokens": 5397.413,
+        "completion_tokens": 534.547,
+        "llm_calls": 5.18,
+        "tool_calls": 3.907,
+        "steps": 4.28,
+        "seconds": 37.497
+      },
+      "recovery_within_k_by_orig_failure_type": {
+        "bad_format": {
+          "n": 5,
+          "recovered": 4
+        },
+        "no_answer(max_steps)": {
+          "n": 9,
+          "recovered": 3
+        },
+        "wrong_value": {
+          "n": 36,
+          "recovered": 15
+        }
+      },
+      "unresolved_harness_errors": 0
+    },
+    "with_format_check": {
+      "n_tasks": 50,
+      "complete_attempts": 3,
+      "recovery_attempt_1": 0.3,
+      "mean_single_attempt_recovery": 0.34,
+      "recovery_within_k": {
+        "1": 0.3,
+        "2": 0.44,
+        "3": 0.46
+      },
+      "mean_cost_per_attempt": {
+        "tokens": 5510.68,
+        "completion_tokens": 541.84,
+        "llm_calls": 5.26,
+        "tool_calls": 3.907,
+        "steps": 4.28,
+        "seconds": 38.16
+      },
+      "recovery_within_k_by_orig_failure_type": {
+        "bad_format": {
+          "n": 5,
+          "recovered": 4
+        },
+        "no_answer(max_steps)": {
+          "n": 9,
+          "recovered": 3
+        },
+        "wrong_value": {
+          "n": 36,
+          "recovered": 16
+        }
+      },
+      "unresolved_harness_errors": 0
+    },
+    "format_check": {
+      "failed_attempts_checked": 102,
+      "failed_attempts_unchecked": 0,
+      "routed_to_final_repair": 8,
+      "routing_reasons": {
+        "format_only": 8,
+        "not_format_only": 5,
+        "well_formed": 74,
+        "no_answer": 15
+      },
+      "repaired_answer_passes_format": 6,
+      "recovered_by_format_check": 3,
+      "teacher_tokens": 16990
+    }
+  }
+}
