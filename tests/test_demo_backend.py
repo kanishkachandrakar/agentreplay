@@ -156,3 +156,9 @@ def test_sample_inputs_have_saved_states():
     for s in samples:
         saved = backend.load_saved(s["task_id"])
         assert s["description"] and saved["vote"]["decision"] is not None and len(saved["diagnoses"]) == 3
+
+
+def test_missing_trace_message_names_the_folder_and_the_fix(task, tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTREPLAY_TRACES", str(tmp_path))
+    with pytest.raises(FileNotFoundError, match=r"No trace_1\.json in .*AGENTREPLAY_TRACES"):
+        backend.load_trace(task)

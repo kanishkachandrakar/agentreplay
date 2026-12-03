@@ -124,7 +124,13 @@ def load_task(task_id):
 
 
 def load_trace(task):
-    return load_failed_traces(traces_dir(), [task], FROZEN_WORKER["model"])[task["id"]]
+    folder = traces_dir()
+    try:
+        return load_failed_traces(folder, [task], FROZEN_WORKER["model"])[task["id"]]
+    except FileNotFoundError:
+        raise FileNotFoundError(f"No trace_{task['id']}.json in {folder}. Copy it there from the dev pilot run "
+                                "(results/pilot/qwen3-8b_20261106-0703), or set AGENTREPLAY_TRACES to the folder "
+                                "that has it.") from None
 
 
 def load_saved(task_id, saved_dir=SAVED_DIR):
