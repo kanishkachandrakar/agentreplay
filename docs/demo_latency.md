@@ -9,7 +9,7 @@ and costs are the ones the UI reported, except where noted.
 | Task | Mode | Result | Time | Tokens | LLM calls | Tool calls |
 |---|---|---|---|---|---|---|
 | 575 | full | recovered, code repair | 132.7 s | 14,834 | 6 | 5 |
-| 643 | fast | recovered, format fix | 54 s (stopwatch) | 5,347 | 4 | — |
+| 643 | fast | recovered, format fix | 54 s (stopwatch) | 5,347 | 4 | 0 |
 | 759 | full | **not recovered**: the repair kept `obs_value`; replayed 14.8 / 69.9 | 246.7 s | 20,019 | 11 | — |
 
 | Warm-up (one throwaway prompt) | qwen3:14b | qwen3:8b |
