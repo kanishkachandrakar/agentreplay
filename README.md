@@ -60,7 +60,8 @@ agentreplay/   data.py (DABench + splits), agent.py (worker + traces),
 scripts/       run_pilot.py, run_baselines.py, run_repair.py, inspect_repair.py,
                show_trace.py, agreement.py, localization.py, format_check_baselines.py,
                run_graph.py, demo_latency.py, analyze.py
-demo/          backend.py (the live demo's backend), saved/ (diagnoses for fast mode), sample_inputs.json
+demo/          app.py (the Streamlit demo page), backend.py (its backend), saved/ (diagnoses for
+               fast mode), traces/ (the demo tasks' pilot traces), sample_inputs.json
 notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb, heldout_and_teacher.ipynb, graph.ipynb,
                demo_server.ipynb (Colab)
 docs/          labeling_guide.md, label_sheet_template.csv, ta_feedback.md,
@@ -208,6 +209,47 @@ path takes about 4.5 min per task there. Run `backend.warmup()` first.
 The tunnel URL is public and has no password, so don't share it. It changes whenever the tunnel
 restarts. Cloudflare ends a request that gets no answer within about 100 s, which is why the
 notebook warms both models up first.
+
+## Run the demo
+From the repo root on the Mac:
+```
+source .venv/bin/activate
+pip install -r requirements.txt               # once: adds streamlit 1.67.0
+export OLLAMA_HOST=https://<random>.trycloudflare.com   # from demo_server.ipynb; or http://localhost:11434
+streamlit run demo/app.py
+```
+Expected output:
+```
+  You can now view your Streamlit app in your browser.
+
+  Local URL: http://localhost:8501
+```
+The browser opens the page. The sidebar shows a green Ollama box ("Ollama 0.40.16 at …: qwen3:8b
+500a1f067a9f, qwen3:14b bdbd181c33f2 (frozen IDs)") and the host in use. Pick a task (759, 575 or
+643) and a mode, press **Warm up** once, then **Run**. **fast** shows the saved diagnoses and vote
+with a "saved from the frozen run" badge and runs repair, replay and check live. **full** also runs
+the three diagnoses live. The page shows each phase with a spinner, then a check mark and its
+seconds. It also shows the diagnosis and vote cards, the repair next to the original step, the
+replayed steps as they run, the verdict (the gold answer appears only after scoring) and the cost.
+
+The traces of the three demo tasks are in `demo/traces/`, so no Drive folder is needed.
+`AGENTREPLAY_TRACES` overrides that folder.
+
+Troubleshooting:
+- **Red box: "Ollama is not reachable at …"**: the server isn't running at `OLLAMA_HOST`. On Colab,
+  check that the notebook's heartbeat says `tunnel ok`. If cloudflared exited, rerun step 3 and export the
+  new URL. On the Mac, run `ollama serve`. Then press **Recheck**.
+- **"… has ID …, but the frozen ID is …"** or **"Ollama has no model named …"**: run
+  `ollama pull qwen3:8b` / `qwen3:14b` on the machine that runs Ollama. If the ID still differs, the tag
+  was updated upstream, and that model must not be used for the demo.
+- **"Can't load task …: No trace_<id>.json in …"**: `AGENTREPLAY_TRACES` points somewhere without
+  that file. Unset it to use `demo/traces/`.
+- **"Lost the connection to Ollama … during repair"**: the tunnel or server dropped mid-run.
+  Check the heartbeat, then press **Run** again. Cloudflare also cuts off a request that runs past
+  about 100 s, so warm up first.
+- **The first run is slow**: the models are loading. Press **Warm up** before the demo.
+- **Port 8501 in use**: `streamlit run demo/app.py --server.port 8502`.
+- **First start without `data/InfiAgent/`**: the backend clones DABench once (needs internet).
 
 ## Demo backend
 [demo/backend.py](demo/backend.py) runs one task through the loop live for the demo UI. It calls
