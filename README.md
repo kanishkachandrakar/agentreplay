@@ -189,26 +189,35 @@ state["status"], g.outcome(state)
 ```
 
 ## Demo setup
-The demo's models run on a Colab T4, reached from the Mac through a tunnel. The Mac is the fallback.
+The demo's models run on a Colab T4, reached from the Mac through a tunnel. There are three
+options, in order: ngrok, then a Cloudflare quick tunnel, then Ollama on the Mac.
 
 1. About 30 minutes before the slot, open [notebooks/demo_server.ipynb](notebooks/demo_server.ipynb)
-   in Colab (T4 GPU) and run it top to bottom. It installs Ollama 0.40.16 as `graph.ipynb` does,
-   pulls both models, checks the frozen IDs, opens a free Cloudflare quick tunnel and sends one
-   warm-up prompt to each model through it. No GitHub token is needed.
-2. On the Mac, use the URL the notebook prints in large text:
+   in Colab (T4 GPU) and run steps 1–2. They install Ollama 0.40.16 as `graph.ipynb` does, pull both
+   models and check the frozen IDs. No GitHub token is needed.
+2. Open the tunnel (step 3):
+   - **ngrok (first choice), step 3a.** Paste your ngrok authtoken when asked (free account:
+     dashboard.ngrok.com → Your Authtoken). It is never saved or printed. The cell prints
+     `export OLLAMA_HOST=https://<random>.ngrok-free.app` in large text.
+   - **Cloudflare quick tunnel (second choice), step 3b, only if 3a failed.** No account is needed,
+     but quick tunnels are often rate-limited from Colab (HTTP 429). It prints a
+     `https://<random>.trycloudflare.com` URL.
+3. Run step 4: one warm-up prompt to each model through the tunnel. Then, on the Mac:
    ```
-   export OLLAMA_HOST=https://<random>.trycloudflare.com
+   export OLLAMA_HOST=<the URL the notebook printed>
    python -m demo.backend 575 --mode fast     # check_ollama() runs first
    ```
-3. Leave the notebook's last cell (the heartbeat) running and its tab open until the demo is over.
-   Afterwards: Runtime → Disconnect and delete runtime.
+4. Leave the notebook's last cell (the heartbeat) running and its tab open until the demo is over.
+   It reports Ollama and the tunnel every minute. Afterwards: Runtime → Disconnect and delete runtime.
 
-**If the tunnel fails**, use Ollama on the Mac: `export OLLAMA_HOST=http://localhost:11434`. The fast
-path takes about 4.5 min per task there. Run `backend.warmup()` first.
+**Third choice, if neither tunnel works:** use Ollama on the Mac:
+`export OLLAMA_HOST=http://localhost:11434`. The fast path takes about 4.5 min per task there. Run
+`backend.warmup()` (or the page's **Warm up** button) first.
 
 The tunnel URL is public and has no password, so don't share it. It changes whenever the tunnel
-restarts. Cloudflare ends a request that gets no answer within about 100 s, which is why the
-notebook warms both models up first.
+restarts. ngrok's free tier can show a browser warning page. For ngrok hosts only, the demo's Ollama
+client sends `ngrok-skip-browser-warning: true`, so API calls get through. Cloudflare ends a request
+that gets no answer within about 100 s, which is why the notebook warms both models up first.
 
 ## Run the demo
 From the repo root on the Mac:
@@ -237,8 +246,8 @@ The traces of the three demo tasks are in `demo/traces/`, so no Drive folder is 
 
 Troubleshooting:
 - **Red box: "Ollama is not reachable at …"**: the server isn't running at `OLLAMA_HOST`. On Colab,
-  check that the notebook's heartbeat says `tunnel ok`. If cloudflared exited, rerun step 3 and export the
-  new URL. On the Mac, run `ollama serve`. Then press **Recheck**.
+  check that the notebook's heartbeat says `tunnel up`. If the tunnel is down, rerun step 3 and export
+  the new URL. On the Mac, run `ollama serve`. Then press **Recheck**.
 - **"… has ID …, but the frozen ID is …"** or **"Ollama has no model named …"**: run
   `ollama pull qwen3:8b` / `qwen3:14b` on the machine that runs Ollama. If the ID still differs, the tag
   was updated upstream, and that model must not be used for the demo.
