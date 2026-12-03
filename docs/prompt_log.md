@@ -239,4 +239,9 @@ the vote. The only task v3's 14B forward run did not recover is 759.
   `range_tmax` 125.82, and both are right after the step-1 repair. `median_tmin` and `range_tmin`
   come out `nan` because the data has no TMIN rows, and the scorer does not score them.
   759 counts as a format fix because the answer needed one, but the values come from the code repair.
-
+- **759's recovery does not reproduce on Ollama 0.40.16** (demo dry run, 2026-12-03: Colab T4 through
+  ngrok, full mode, the frozen models). The repair kept `obs_value`, the replayed answer still had
+  14.8 / 69.9, and the task was not recovered. Temperature-0 outputs can differ across Ollama
+  versions. The dev oracle cap-1 run used 0.40.19 (it ran before the version pin), while the held-out
+  runs and the demo use 0.40.16. So the dev cap-1 numbers above are 0.40.19 numbers, and 759 is not a
+  stable example of what voting adds.
