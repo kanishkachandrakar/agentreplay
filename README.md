@@ -65,7 +65,7 @@ demo/          app.py (the Streamlit demo page), backend.py (its backend), saved
 notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb, heldout_and_teacher.ipynb, graph.ipynb,
                demo_server.ipynb (Colab)
 docs/          labeling_guide.md, label_sheet_template.csv, ta_feedback.md,
-               prompt_log.md (prompt versions and dev results), demo_latency.md (laptop timings)
+               prompt_log.md (prompt versions and dev results), demo_latency.md (demo timings: T4 dry run, laptop)
 tests/         unit tests, no GPU needed (python -m pytest tests -q)
 results/       run outputs (traces are git-ignored; summaries are committed)
 CHANGES.md     deviations from the proposal, with reasons
@@ -191,6 +191,9 @@ state["status"], g.outcome(state)
 ## Demo setup
 The demo's models run on a Colab T4, reached from the Mac through a tunnel. There are three
 options, in order: ngrok, then a Cloudflare quick tunnel, then Ollama on the Mac.
+The dry run on 2026-12-03 used ngrok, and everything went through the UI. Lead with **575** (code
+repair, 132.7 s in full mode), then **643** (format fix, about 54 s in fast mode). 759 is still in the
+picker, but it is not recovered on 0.40.16. All timings: [docs/demo_latency.md](docs/demo_latency.md).
 
 1. About 30 minutes before the slot, open [notebooks/demo_server.ipynb](notebooks/demo_server.ipynb)
    in Colab (T4 GPU) and run steps 1–2. They install Ollama 0.40.16 as `graph.ipynb` does, pull both
@@ -347,7 +350,8 @@ committed: [data/README.md](data/README.md).
   `results/graph/`:
   - Dev, oracle, attempt cap 1 (2026-12-01, Ollama 0.40.19, a validation run before the version
     pin): 10/19 recovered (4 by code repair, 6 by format fixes), 2 abstained at the vote, 11.4k
-    tokens per task. The vote adds task 759 over v3's single diagnoser (checked by hand: genuine).
+    tokens per task. The vote adds task 759 over v3's single diagnoser (checked by hand: genuine), but that recovery
+    does not reproduce on the pinned Ollama 0.40.16.
   - **Held-out, oracle, attempt cap 1** (the primary metric; 2026-12-02, Ollama 0.40.16): **11/50
     recovered (22%)**: 6 by code repair and 5 by format fixes. 14/50 (28%) abstained at the vote.
     Per task: 9.4k tokens, 5.0 LLM calls, 40 s.
