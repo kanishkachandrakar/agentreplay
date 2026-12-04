@@ -17,6 +17,9 @@ step with the teacher sampled at temperature 0.7 (seed = attempt number), and th
 note on the previous attempt: its repair, the replay's final answer and its last error.
 Within an attempt, a code repair whose replayed answer fails the format check gets one FINAL
 (format) repair, as in run_repair's phase 4; it does not use up an attempt.
+format_check=False (oracle mode only; the ablation, like run_repair's --no_format_check) turns
+the answer-format check off: no routing of format-only failures to the FINAL repair, no format
+retry inside a FINAL repair, and no format fix after a replay. The scorer still decides recovery.
 
 Modes:
   oracle  only scorer-marked failures; the frozen prompts ("marked incorrect"). The scorer is the
@@ -92,12 +95,15 @@ class LoopState(TypedDict, total=False):
     current: Optional[dict]    # the attempt in progress
     replayed: Optional[dict]   # the attempt's latest replayed trace
     attempts: list             # finished attempts, in order
+    format_check: bool         # the answer-format check is on (False: the ablation); missing = on
     status: str                # running, abstained, recovered, answered or cap_reached
 
 
-def initial_state(task, trace, mode="oracle", attempt_cap=1, n_diagnosers=3):
+def initial_state(task, trace, mode="oracle", attempt_cap=1, n_diagnosers=3, format_check=True):
     if mode not in MODES:
         raise ValueError(f"Unknown mode {mode!r}; choose from {MODES}.")
+    if mode == "harm" and not format_check:
+        raise ValueError("Harm mode's check is the format check; format_check=False is for oracle mode only.")
     if attempt_cap < 1:
         raise ValueError("attempt_cap must be at least 1.")
     if mode == "oracle" and trace.get("correct"):
@@ -105,7 +111,11 @@ def initial_state(task, trace, mode="oracle", attempt_cap=1, n_diagnosers=3):
     return {"task": task, "trace": trace, "mode": mode, "attempt_cap": attempt_cap,
             "diagnoses": [None] * n_diagnosers, "vote": None, "target": None, "route": None,
             "attempt": 0, "format_fix_pending": False, "current": None, "replayed": None,
-            "attempts": [], "status": "running"}
+            "attempts": [], "format_check": format_check, "status": "running"}
+
+
+def _format_check_on(state):
+    return state.get("format_check", True)  # states saved before the flag existed had it on
 
 
 # ---- nodes: each takes (state, models) and returns the keys it changes -------------------------
@@ -142,7 +152,8 @@ def vote_node(state, models):
     if decision is not None:
         match = next((d for d in diags if d and d.get("faulty_step") == decision), {})
         target = {"faulty_step": decision, "category": match.get("category"), "reason": match.get("reason")}
-    route = format_route(task, trace, trace["final_answer"])
+    route = (format_route(task, trace, trace["final_answer"]) if _format_check_on(state)
+             else {"route": "diagnosis", "reason": "format_check_off", "problems": []})
     repairs = decision is not None or (state["mode"] == "oracle" and route["route"] == "format_check")
     return {"vote": v, "target": target, "route": route, "attempt": 1 if repairs else 0,
             "status": "running" if repairs else "abstained"}
@@ -184,6 +195,7 @@ def previous_attempt_note(record, mode):
 def repair_node(state, models):
     from scripts.run_repair import repair_step  # scripts imports agentreplay, so import it late
     task, trace, mode, n = state["task"], state["trace"], state["mode"], state["attempt"]
+    fc = _format_check_on(state)
     teacher = models.teacher(n)
     t0 = time.time()
     if state["format_fix_pending"]:
@@ -193,13 +205,13 @@ def repair_node(state, models):
         cur["format_fix"] = {**fix, "seconds": _since(t0)}
         return {"current": cur}
     if n == 1:
-        row = repair_step({task["id"]: trace}, teacher, {task["id"]: state["target"]}, True, mode)(task)
+        row = repair_step({task["id"]: trace}, teacher, {task["id"]: state["target"]}, fc, mode)(task)
         route, fix, note = row["route"], row["fix"], None
     else:
         target = state["target"] or final_diagnosis(state["route"]["problems"])
         route = "diagnosis" if state["target"] else "format_check"
         note = previous_attempt_note(state["attempts"][-1], mode)
-        fix = repair(task, trace, target, teacher, check_format=True, mode=mode, note=note)
+        fix = repair(task, trace, target, teacher, check_format=fc, mode=mode, note=note)
     fix = {**fix, "seconds": _since(t0)}
     return {"current": {"attempt": n, "route": route, "fix": fix, "note": note}, "replayed": None}
 
@@ -239,7 +251,7 @@ def check_node(state, models):
 
     if not pending and new is not None:
         cur["format_problems_after"] = _format_problems(new["final_answer"], task)
-        if needs_format_fix({"repair_kind": cur["fix"]["kind"], "format_problems_after": cur["format_problems_after"]}):
+        if _format_check_on(state) and needs_format_fix({"repair_kind": cur["fix"]["kind"], "format_problems_after": cur["format_problems_after"]}):
             return {"current": cur, "format_fix_pending": True, "status": "running"}
 
     # The attempt is over. A format fix that abstained keeps the code replay's answer but, as in
@@ -305,10 +317,10 @@ def build_graph(models):
     return g.compile()
 
 
-def run_task(task, trace, models, mode="oracle", attempt_cap=1, graph=None):
+def run_task(task, trace, models, mode="oracle", attempt_cap=1, graph=None, format_check=True):
     """Run the whole loop on one task and return its final state."""
     graph = graph or build_graph(models)
-    state = initial_state(task, trace, mode, attempt_cap, len(models.diagnosers))
+    state = initial_state(task, trace, mode, attempt_cap, len(models.diagnosers), format_check)
     return graph.invoke(state, config={"recursion_limit": recursion_limit(attempt_cap)})
 
 

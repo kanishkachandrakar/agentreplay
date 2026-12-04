@@ -146,6 +146,34 @@ def test_oracle_format_only_failure_is_repaired_even_if_the_vote_abstains(task):
     assert s["status"] == "cap_reached" and s["attempts"][0]["bucket"] == "final_answer"
 
 
+def test_no_format_check_skips_the_format_route_and_the_format_fix(task):
+    # Format-only failure with an abstaining vote: with the check on it is repaired (test above);
+    # with it off the loop abstains.
+    trace = failed_trace(task)
+    trace["final_answer"] = "The mean is @mean_f 20.0"
+    m = models({}, diag_reply=DIAG.format(step='"NONE"', cat="budget"))
+    s = g.run_task(task, trace, m, "oracle", attempt_cap=1, format_check=False)
+    assert s["status"] == "abstained" and s["route"]["reason"] == "format_check_off"
+    # A code repair whose replayed answer is malformed gets no format fix with the check off.
+    t1 = ScriptedLLM([FIX_RIGHT])  # a second (format fix) call would raise
+    s = g.run_task(task, failed_trace(task), models({1: t1}, worker=Worker(brackets=False)), "oracle",
+                   attempt_cap=1, format_check=False)
+    a = s["attempts"][0]
+    assert a["format_problems_after"] and "format_fix" not in a and a["bucket"] == "code"
+    assert len(t1.prompts) == 1 and s["status"] == "cap_reached"
+
+
+def test_no_format_check_is_oracle_only(task):
+    with pytest.raises(ValueError):
+        g.initial_state(task, failed_trace(task), "harm", 1, 3, format_check=False)
+
+
+def test_states_saved_before_the_flag_keep_the_format_check(task):
+    state = g.initial_state(task, failed_trace(task), "oracle", 1, 3)
+    del state["format_check"]
+    assert g._format_check_on(state) is True
+
+
 def test_attempt_2_is_sampled_and_attempt_1_is_not():
     a1, a2, a3 = (g.teacher_llm("qwen3:14b", n).options for n in (1, 2, 3))
     assert a1 == {"temperature": 0.0, "num_ctx": 16384, "seed": 0}

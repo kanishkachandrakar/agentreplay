@@ -196,6 +196,22 @@ def test_resume_refuses_a_different_harm_sample(tmp_path):
         check_config(str(tmp_path), {**base, "harm_seed": 1, "harm_sample_ids": [1, 3]})
 
 
+def test_old_run_configs_count_as_format_check_on(tmp_path):
+    base = {"mode": "oracle", "attempt_cap": 1}
+    check_config(str(tmp_path), base)  # written without format_check, as before the flag
+    check_config(str(tmp_path), {**base, "format_check": True})
+    with pytest.raises(SystemExit):
+        check_config(str(tmp_path), {**base, "format_check": False})
+
+
+def test_batch_runner_passes_no_format_check_to_new_states(tasks, traces, tmp_path):
+    states = run_batch(tasks, traces, scripted(), "oracle", 1, str(tmp_path), log=lambda *a: None,
+                       format_check=False)
+    assert all(s["format_check"] is False for s in states.values())
+    _, summary = write_results(tasks, states, "oracle", str(tmp_path))
+    assert summary["format_check"] is False
+
+
 @pytest.mark.parametrize("mode", ["oracle", "harm"])
 def test_extending_a_cap1_run_equals_a_fresh_cap3_run(tasks, traces, tmp_path, mode):
     fresh = run_batch(tasks, traces, scripted(), mode, 3, str(tmp_path / "cap3"), log=lambda *_: None)

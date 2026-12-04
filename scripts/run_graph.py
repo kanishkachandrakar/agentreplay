@@ -6,6 +6,7 @@ Usage (from the repo root, with Ollama running, qwen3:14b and the frozen qwen3:8
     python -m scripts.run_graph --mode oracle --attempt_cap 3 --extend_from results/graph/dev_oracle_cap1 --traces_dir <...>
     python -m scripts.run_graph --split heldout --mode oracle --attempt_cap 1 --traces_dir <held-out traces>
     python -m scripts.run_graph --split heldout --mode harm --attempt_cap 1 --harm_sample 50 --traces_dir <...>
+    python -m scripts.run_graph --split heldout --mode oracle --attempt_cap 1 --no_format_check --traces_dir <...>
 
 --split defaults to dev; the held-out split only runs with an explicit --split heldout.
 oracle mode runs on the run's scorer-marked failures, harm mode on every task.
@@ -16,6 +17,8 @@ running it again would repeat the cap-1 run. The cap-1 run must have the same se
 model IDs; it is recorded as extend_from in run_config.json.
 --harm_sample N (harm mode only) runs every failed task plus N correct tasks drawn with a fixed
 seed (--harm_seed, default 0); the seed and the chosen IDs are recorded in run_config.json.
+--no_format_check (oracle mode only; the ablation) turns the answer-format check off (graph.py's
+format_check=False); the default output folder gets the suffix _nofmt.
 
 The control flow is agentreplay/graph.py's (the same node functions and the same routing), but
 run across tasks one phase at a time so Ollama does not swap models per task: diagnoser 1 on
@@ -42,10 +45,12 @@ RUNS = {"dev": PILOT_DIR, "heldout": os.path.join("results", "heldout", "qwen3-8
 DIAGNOSERS = (("qwen3:14b", "forward"), ("qwen3:14b", "backward"), ("qwen3:8b", "forward"))
 PHASES = ("vote", "repair", "replay", "check")
 CONFIG_KEYS = ("mode", "attempt_cap", "split", "prompt_version", "diagnosers", "teacher_model", "worker_model",
-               "max_steps", "harm_sample", "harm_seed", "harm_sample_ids", "extend_from")
+               "max_steps", "harm_sample", "harm_seed", "harm_sample_ids", "extend_from", "format_check")
 # A cap-1 run that a cap-3 run extends must agree on these (attempt_cap and extend_from aside).
 EXTEND_KEYS = ("mode", "split", "prompt_version", "diagnosers", "teacher_model", "teacher_digest", "worker_model",
-               "worker_digest", "max_steps", "harm_sample", "harm_seed", "harm_sample_ids")
+               "worker_digest", "max_steps", "harm_sample", "harm_seed", "harm_sample_ids", "format_check")
+# run_config.json files written before a key existed are read with its default.
+CONFIG_DEFAULTS = {"format_check": True}
 NOT_SAVED = ("task", "trace")  # reattached from the inputs on resume
 
 
@@ -80,12 +85,17 @@ def sample_harm_tasks(tasks, summary, n, seed=0):
     return [t for t in tasks if t["id"] not in correct or t["id"] in chosen], sorted(chosen)
 
 
+def _config_diff(old, new, keys):
+    get = (lambda c, k: c.get(k, CONFIG_DEFAULTS.get(k)))
+    return {k: (get(old, k), get(new, k)) for k in keys if get(old, k) != get(new, k)}
+
+
 def check_config(out_dir, config):
     path = os.path.join(out_dir, "run_config.json")
     if os.path.exists(path):
         with open(path) as f:
             old = json.load(f)
-        diff = {k: (old.get(k), config.get(k)) for k in CONFIG_KEYS if old.get(k) != config.get(k)}
+        diff = _config_diff(old, config, CONFIG_KEYS)
         if diff:
             raise SystemExit(f"{out_dir} was made with different settings {diff}; use another --out.")
     else:
@@ -96,13 +106,13 @@ def _state_path(out_dir, tid):
     return os.path.join(out_dir, "states", f"task_{tid}.json")
 
 
-def load_state(out_dir, task, trace, mode, attempt_cap, n_diagnosers):
+def load_state(out_dir, task, trace, mode, attempt_cap, n_diagnosers, format_check=True):
     path = _state_path(out_dir, task["id"])
     if os.path.exists(path):
         with open(path) as f:
             state = json.load(f)
     else:
-        state = {**g.initial_state(task, trace, mode, attempt_cap, n_diagnosers), "next": "diagnose"}
+        state = {**g.initial_state(task, trace, mode, attempt_cap, n_diagnosers, format_check), "next": "diagnose"}
     state.update(task=task, trace=trace)
     return state
 
@@ -120,7 +130,7 @@ def extend_config(src_dir, config):
         old = json.load(f)
     if old.get("attempt_cap") != 1:
         raise SystemExit(f"--extend_from {src_dir}: that run has attempt_cap {old.get('attempt_cap')}, not 1.")
-    diff = {k: (old.get(k), config.get(k)) for k in EXTEND_KEYS if old.get(k) != config.get(k)}
+    diff = _config_diff(old, config, EXTEND_KEYS)
     if diff:
         raise SystemExit(f"--extend_from {src_dir} was made with different settings {diff}.")
     return old.get("ollama_version")
@@ -167,11 +177,13 @@ def make_models(host, teacher_model=FROZEN_TEACHER["model"], worker_model=FROZEN
                     max_steps=max_steps, on_step=on_step)
 
 
-def run_batch(tasks, traces, models, mode, attempt_cap, out_dir, log=print, max_errors_in_a_row=3):
+def run_batch(tasks, traces, models, mode, attempt_cap, out_dir, log=print, max_errors_in_a_row=3,
+              format_check=True):
     """Every task through the loop, phase by phase. Returns {task id: state}."""
     os.makedirs(os.path.join(out_dir, "states"), exist_ok=True)
     n_diag = len(models.diagnosers)
-    states = {t["id"]: load_state(out_dir, t, traces[t["id"]], mode, attempt_cap, n_diag) for t in tasks}
+    states = {t["id"]: load_state(out_dir, t, traces[t["id"]], mode, attempt_cap, n_diag, format_check)
+              for t in tasks}
     order = [t["id"] for t in tasks]
     skipped, errors = set(), [0]
 
@@ -284,7 +296,8 @@ def write_results(tasks, states, mode, out_dir):
     with open(os.path.join(out_dir, "outcomes.jsonl"), "w") as f:
         f.writelines(json.dumps(r) + "\n" for r in rows)
     summary = {**summarize(rows, mode), "n_planned": len(tasks),
-               "prompt_version": PROMPT_VERSION if mode == "oracle" else HARM_PROMPT_VERSION}
+               "prompt_version": PROMPT_VERSION if mode == "oracle" else HARM_PROMPT_VERSION,
+               "format_check": all(states[t["id"]].get("format_check", True) for t in tasks)}
     write_json(os.path.join(out_dir, "summary.json"), summary)
     return rows, summary
 
@@ -315,8 +328,12 @@ def main():
     ap.add_argument("--harm_seed", type=int, default=0, help="seed for --harm_sample (default 0)")
     ap.add_argument("--extend_from", default=None,
                     help="with --attempt_cap 3: a finished cap-1 output folder; reuse its attempt 1, run attempts 2-3")
+    ap.add_argument("--no_format_check", action="store_true",
+                    help="oracle mode only: turn the answer-format check off (ablation); output suffix _nofmt")
     ap.add_argument("--limit", type=int, default=None, help="only the first N tasks (smoke test)")
     args = ap.parse_args()
+    if args.no_format_check and args.mode != "oracle":
+        ap.error("--no_format_check is for --mode oracle only (harm mode's check is the format check)")
     if args.harm_sample is not None and args.mode != "harm":
         ap.error("--harm_sample is for --mode harm only")
     if args.extend_from is not None and args.attempt_cap == 1:
@@ -326,11 +343,13 @@ def main():
         raise SystemExit("agentreplay/voting.py's vote() is not implemented yet; nothing was run.")
     run_dir = args.run_dir or RUNS[args.split]
     sample = f"_sample{args.harm_sample}" if args.harm_sample is not None else ""
+    sample += "_nofmt" if args.no_format_check else ""
     out = args.out or os.path.join("results", "graph", f"{args.split}_{args.mode}_cap{args.attempt_cap}{sample}")
     t_digest, version = check_model(args.teacher_model, FROZEN_TEACHER["id"] if args.teacher_model == FROZEN_TEACHER["model"] else None, args.host)
     w_digest, _ = check_model(args.worker_model, FROZEN_WORKER["id"], args.host)
     print(f"Teacher {args.teacher_model} ID {t_digest[:12]}, worker {args.worker_model} ID {w_digest[:12]} "
-          f"(frozen), Ollama {version}, mode {args.mode}, attempt cap {args.attempt_cap}, split {args.split}")
+          f"(frozen), Ollama {version}, mode {args.mode}, attempt cap {args.attempt_cap}, split {args.split}"
+          + (", format check OFF" if args.no_format_check else ""))
 
     with open(os.path.join(run_dir, "summary.json")) as f:
         summary = json.load(f)
@@ -350,7 +369,7 @@ def main():
               "teacher_digest": t_digest, "worker_model": args.worker_model, "worker_digest": w_digest,
               "max_steps": args.max_steps, "ollama_version": version, "run_dir": run_dir,
               "harm_sample": args.harm_sample, "harm_seed": args.harm_seed if harm_ids is not None else None,
-              "harm_sample_ids": harm_ids, "extend_from": args.extend_from}
+              "harm_sample_ids": harm_ids, "extend_from": args.extend_from, "format_check": not args.no_format_check}
     if args.extend_from is not None:
         src_version = extend_config(args.extend_from, config)
         config["extend_from_ollama_version"] = src_version
@@ -362,7 +381,7 @@ def main():
         print(f"Extending {args.extend_from}: {extend_states(args.extend_from, out, tasks, args.attempt_cap)}")
 
     models = make_models(args.host, args.teacher_model, args.worker_model, args.max_steps)
-    states = run_batch(tasks, traces, models, args.mode, args.attempt_cap, out)
+    states = run_batch(tasks, traces, models, args.mode, args.attempt_cap, out, format_check=not args.no_format_check)
     _, result = write_results(tasks, states, args.mode, out)
     print("\n" + json.dumps(result, indent=2))
     print(f"Output: {out}")
