@@ -86,7 +86,8 @@ def test_main_writes_both_tables(root, capsys):
     t2 = pd.read_csv(root / "results" / "tables" / "rq2.csv")
     t3 = pd.read_csv(root / "results" / "tables" / "rq3.csv")
     assert len(t2) == 4 and set(t3.method) == {"agentreplay_cap1"}
-    assert "bootstrap_ci is implemented" in capsys.readouterr().out
+    assert t2.ci_low.notna().all() and t3.ci_low.notna().all()  # bootstrap_ci is implemented
+    assert "bootstrap_ci is implemented" not in capsys.readouterr().out
 
 
 def test_main_refuses_an_unfinished_label_file(root):

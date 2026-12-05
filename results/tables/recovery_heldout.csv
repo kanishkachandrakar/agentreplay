@@ -1,0 +1,15 @@
+method,max_attempts,n,recovered,recovery,ci_low,ci_high
+agentreplay_cap1,1,50,11,0.22,0.12,0.34
+agentreplay_cap3,3,50,12,0.24,0.12,0.36
+restart@1,1,50,7,0.14,0.06,0.24
+restart@3,3,50,12,0.24,0.12,0.36
+restart+fmt@1,1,50,8,0.16,0.06,0.26
+restart+fmt@3,3,50,16,0.32,0.2,0.44
+error_only@1,1,50,6,0.12,0.04,0.22
+error_only@3,3,50,13,0.26,0.14,0.38
+error_only+fmt@1,1,50,10,0.2,0.1,0.32
+error_only+fmt@3,3,50,18,0.36,0.22,0.5
+teacher_restart@1,1,50,15,0.3,0.18,0.42
+teacher_restart@3,3,50,22,0.44,0.3,0.58
+teacher_restart+fmt@1,1,50,15,0.3,0.18,0.42
+teacher_restart+fmt@3,3,50,23,0.46,0.32,0.6

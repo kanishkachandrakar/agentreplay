@@ -1,0 +1,5 @@
+predictor,n,correct,accuracy,ci_low,ci_high,abstained,abstention_rate,n_excl_benchmark,correct_excl_benchmark,accuracy_excl_benchmark,ci_low_excl_benchmark,ci_high_excl_benchmark
+14B forward,50,18,0.36,0.24,0.5,5,0.1,44,18,0.409,0.2727272727272727,0.5681818181818182
+14B backward,50,18,0.36,0.22,0.5,9,0.18,44,17,0.386,0.25,0.5227272727272727
+8B forward,50,26,0.52,0.38,0.66,0,0.0,44,26,0.591,0.4318181818181818,0.7272727272727273
+vote (2 of 3),50,19,0.38,0.24,0.52,16,0.32,44,19,0.432,0.29545454545454547,0.5909090909090909

@@ -291,6 +291,16 @@ or from the shell: `python -m demo.backend 759 --mode fast [--warmup]`.
   folder with the worker's `trace_<id>.json` files (default: `demo/traces/`, the committed dev pilot traces of the demo tasks). See
   [.env.example](.env.example).
 
+## Final labels
+```
+python -m scripts.finalize_labels labels/labels_KC_heldout.csv labels/labels_SR_heldout.csv labels/adjudication.csv
+```
+Prints exact agreement and Cohen's kappa, then writes `labels/final.csv` (`labeler` = `final`, one
+row per held-out failure): the shared label where both labelers agree, and `proposed_final` from the
+adjudication sheet for every disagreement. It refuses to write if the adjudication sheet does not
+cover exactly the disagreements, or if a label breaks the guide's rules. Adjudicated rows are
+marked `unsure`, as are agreed rows where either labeler was unsure.
+
 ## Analyze the results
 ```
 python -m scripts.analyze                # held-out
@@ -299,11 +309,22 @@ python -m scripts.analyze --split dev
 Reads every method's committed results and writes `results/tables/per_task_<split>.csv`: one
 row per method and task, with recovered, tokens, seconds, LLM calls and tool calls. The methods are
 AgentReplay cap 1 and cap 3, and each baseline at 1 attempt and within k, with and without the
-format check (baselines also within 3 attempts, next to AgentReplay cap 3). It also writes
-`results/tables/cost_<split>.csv`: mean tokens, LLM calls, tool calls and seconds per task for
-every method. Recovery with bootstrap 95% CIs, McNemar against AgentReplay cap 1, the harm table
-and the figures (`results/figures/`) are stubs marked TODO in
-[scripts/analyze.py](scripts/analyze.py); until they are filled in, the command skips them and says so.
+format check (baselines also within 3 attempts, next to AgentReplay cap 3). From it, in
+`results/tables/`:
+- `cost_<split>.csv`: mean tokens, LLM calls, tool calls and seconds per task for every method.
+- `recovery_<split>.csv`: recovered runs and recovery rate per method, with a percentile bootstrap
+  95% CI over tasks (10,000 resamples, seed 0). `max_attempts` is the attempt budget, so AgentReplay
+  cap 1 reads against the `@1` rows and cap 3 against the `@3` rows.
+- `mcnemar_<split>.csv`: exact McNemar tests on the paired per-task outcomes, every method against
+  AgentReplay cap 1, plus AgentReplay cap 3 against each baseline's `@3` row. `p` is unadjusted;
+  `p_holm` is Holm-adjusted over all the rows of the table as one family, so it is conservative.
+- `harm_<split>.csv`: harm mode, the runs the loop fixed and broke and how many correct and failed
+  runs it edited. Held-out harm mode is the 50 failures plus 50 sampled correct runs (seed 0), so
+  `break_rate` (broken / correct before) is per sampled correct run, not per run in the split.
+
+and two figures in `results/figures/`: `recovery_<split>.png` (recovery with CIs, one panel per
+attempt budget) and `recovery_vs_tokens_<split>.png` (recovery against mean tokens per task, log
+scale).
 
 ## Data
 DABench is downloaded at runtime from the InfiAgent repository and is not stored here. The

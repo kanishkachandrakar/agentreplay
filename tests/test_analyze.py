@@ -3,8 +3,10 @@
 Run from the repo root:  python -m pytest tests -q
 """
 import json
+import os
 
 import pandas as pd
+import pytest
 
 from scripts import analyze
 
@@ -53,8 +55,13 @@ def test_load_graph_and_runs_without_seconds(tmp_path):
     assert analyze.load_graph(str(tmp_path / "nope"), "x") is None
 
 
-def test_one_command_runs_with_the_stubs(tmp_path, capsys):
+def test_one_command_writes_every_table_and_figure(tmp_path, capsys):
     write_jsonl(tmp_path / "graph" / "dev_oracle_cap1" / "outcomes.jsonl", [outcome(1, True), outcome(2, False)])
+    write_jsonl(tmp_path / "graph" / "dev_harm_cap1" / "outcomes.jsonl", [
+        {"task_id": 1, "correct_before": False, "correct_after": True, "effect": "fixed", "repaired": True,
+         "tokens": {"total": 500}},
+        {"task_id": 3, "correct_before": True, "correct_after": True, "effect": "unchanged", "repaired": False,
+         "tokens": {"total": 300}}])
     write_jsonl(tmp_path / "baselines" / analyze.RUN_NAMES["dev"] / "restart.jsonl",
                 [attempt(1, 1, False), attempt(2, 1, True)])
     analyze.main(["--split", "dev", "--root", str(tmp_path)])
@@ -62,15 +69,154 @@ def test_one_command_runs_with_the_stubs(tmp_path, capsys):
     assert set(per_task.method) == {"agentreplay_cap1", "restart@1"}
     x, y = analyze.paired(per_task, "agentreplay_cap1", "restart@1")
     assert list(x) == [True, False] and list(y) == [False, True]
-    assert (tmp_path / "tables" / "cost_dev.csv").exists()
-    out = capsys.readouterr().out
-    assert "TODO (Shreya): recovery_table" in out and "TODO (Shreya): mcnemar_table" in out
+    for name in ("cost", "recovery", "mcnemar", "harm"):
+        assert (tmp_path / "tables" / f"{name}_dev.csv").exists(), name
+    for name in ("recovery", "recovery_vs_tokens"):
+        assert (tmp_path / "figures" / f"{name}_dev.png").stat().st_size > 10_000, name
+    assert "not implemented" not in capsys.readouterr().out
 
 
-def test_loaders_match_the_committed_dev_baseline_summaries():
-    per_task = analyze.load_all("dev")
+# ---- statistics ----------------------------------------------------------------------------------
+
+def test_bootstrap_ci_all_ones_all_zeros_and_empty():
+    assert analyze.bootstrap_ci([1] * 20) == (1, 1, 1)
+    assert analyze.bootstrap_ci([0] * 20) == (0, 0, 0)
+    assert all(v != v for v in analyze.bootstrap_ci([]))  # nan
+
+
+def test_bootstrap_ci_is_reproducible_and_brackets_the_mean():
+    values = [True] * 11 + [False] * 39  # 11/50, like AgentReplay cap 1 on held-out
+    mean, low, high = analyze.bootstrap_ci(values)
+    assert mean == 0.22 and low < mean < high
+    assert 0.08 < low < 0.14 and 0.30 < high < 0.36  # normal approximation: 0.22 +- 0.115
+    assert analyze.bootstrap_ci(values) == (mean, low, high)  # fixed seed
+    spread = [0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]  # numeric values: another seed moves the bounds
+    assert analyze.bootstrap_ci(spread, seed=1) != analyze.bootstrap_ci(spread, seed=0)
+
+
+def test_mcnemar_counts_and_exact_p():
+    a = [True, True, True, False, False, True]
+    b = [False, False, False, False, True, True]
+    t = analyze.mcnemar(a, b)
+    assert (t["n"], t["a_only"], t["b_only"]) == (6, 3, 1)
+    assert abs(t["p"] - 0.625) < 1e-9  # two-sided binomial: P(X <= 1 or X >= 3 | 4, 0.5) = 10/16
+
+
+def test_mcnemar_no_discordant_pairs_and_unpaired_input():
+    assert analyze.mcnemar([True, False], [True, False])["p"] == 1.0
+    assert analyze.mcnemar([1] * 10, [0] * 10)["p"] < 0.002  # 10 vs 0: 2 / 2**10
+    try:
+        analyze.mcnemar([True], [True, False])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unpaired outcomes should raise")
+
+
+def test_max_attempts():
+    assert [analyze.max_attempts(m) for m in ("agentreplay_cap1", "agentreplay_cap3", "restart@1",
+                                              "teacher_restart+fmt@3", "restart@5")] == [1, 3, 1, 3, 5]
+
+
+# ---- tables -----------------------------------------------------------------------------------------
+
+def per_task_frame(outcomes):
+    """{method: [recovered per task]} -> a per-task DataFrame with tasks 1..n."""
+    return pd.DataFrame([{"method": m, "task_id": i + 1, "recovered": bool(r), "tokens": 100, "seconds": 1.0,
+                          "llm_calls": 1, "tool_calls": 1, "attempts": 1}
+                         for m, rec in outcomes.items() for i, r in enumerate(rec)], columns=analyze.COLUMNS)
+
+
+def test_recovery_table():
+    per_task = per_task_frame({"restart@1": [1, 0, 0, 0], "agentreplay_cap3": [1, 1, 1, 0],
+                               "agentreplay_cap1": [1, 1, 0, 0], "restart@3": [1, 1, 0, 0]})
+    t = analyze.recovery_table(per_task)
+    assert list(t.columns) == analyze.RECOVERY_COLUMNS
+    assert list(t.method) == ["agentreplay_cap1", "agentreplay_cap3", "restart@1", "restart@3"]
+    assert list(t.max_attempts) == [1, 3, 1, 3]
+    assert list(t.recovered) == [2, 3, 1, 2] and list(t.recovery) == [0.5, 0.75, 0.25, 0.5]
+    assert (t.ci_low <= t.recovery).all() and (t.recovery <= t.ci_high).all()
+
+
+def test_mcnemar_table_compares_with_cap1_and_cap3_with_the_at3_rows():
+    per_task = per_task_frame({"agentreplay_cap1": [1, 1, 1, 0], "agentreplay_cap3": [1, 1, 1, 1],
+                               "restart@1": [0, 0, 0, 0], "restart@3": [1, 0, 0, 1]})
+    t = analyze.mcnemar_table(per_task)
+    assert list(t.columns) == analyze.MCNEMAR_COLUMNS
+    assert list(zip(t.reference, t.method)) == [
+        ("agentreplay_cap1", "agentreplay_cap3"), ("agentreplay_cap1", "restart@1"),
+        ("agentreplay_cap1", "restart@3"), ("agentreplay_cap3", "restart@3")]
+    row = t.set_index(["reference", "method"]).loc[("agentreplay_cap1", "restart@1")]
+    assert (row.n, row.reference_recovered, row.method_recovered, row.reference_only, row.method_only) == (
+        4, 3, 0, 3, 0)
+    assert row.p == 0.25 and (t.p_holm >= t.p).all() and (t.p_holm <= 1).all()
+
+
+def test_mcnemar_table_holm():
+    # two discordant-only comparisons (p = 2 / 2**8 each) and one with nothing discordant (p = 1)
+    per_task = per_task_frame({"agentreplay_cap1": [1] * 8, "restart@1": [0] * 8, "error_only@1": [0] * 8,
+                               "teacher_restart@1": [1] * 8})
+    t = analyze.mcnemar_table(per_task).set_index("method")
+    assert t.loc["restart@1", "p"] == round(2 / 2 ** 8, 4)
+    assert t.loc["restart@1", "p_holm"] == round(3 * 2 / 2 ** 8, 4)  # smallest p times 3 comparisons
+    assert t.loc["teacher_restart@1", "p_holm"] == 1.0
+
+
+def test_harm_table():
+    harm = pd.DataFrame([
+        {"task_id": 1, "correct_before": False, "correct_after": True, "effect": "fixed", "repaired": True, "tokens": 1},
+        {"task_id": 2, "correct_before": True, "correct_after": False, "effect": "broken", "repaired": True,
+         "tokens": 1},
+        {"task_id": 3, "correct_before": True, "correct_after": True, "effect": "unchanged", "repaired": True,
+         "tokens": 1},
+        {"task_id": 4, "correct_before": True, "correct_after": True, "effect": "unchanged", "repaired": False,
+         "tokens": 1},
+        {"task_id": 5, "correct_before": False, "correct_after": False, "effect": "unchanged", "repaired": False,
+         "tokens": 1}])
+    row = analyze.harm_table(harm).iloc[0].to_dict()
+    assert row == {"n": 5, "correct_before": 3, "correct_after": 3, "fixed": 1, "broken": 1, "net": 0,
+                   "repaired_correct_runs": 2, "repaired_failed_runs": 1, "break_rate": round(1 / 3, 3)}
+
+
+def test_committed_heldout_graph_results():
+    """The held-out repair-loop numbers in CHANGES.md (2026-12-02) come out of the tables."""
+    per_task = analyze.load_all("heldout")
+    t = analyze.recovery_table(per_task[per_task.method.str.startswith("agentreplay")]).set_index("method")
+    assert (t.loc["agentreplay_cap1", "recovered"], t.loc["agentreplay_cap3", "recovered"]) == (11, 12)
+    harm = analyze.harm_table(analyze.load_harm("heldout")).iloc[0]
+    assert (harm.n, harm.correct_before, harm.correct_after, harm.fixed, harm.broken) == (100, 50, 52, 2, 0)
+    assert (harm.repaired_correct_runs, harm.repaired_failed_runs) == (11, 16)
+
+
+# ---- figures ----------------------------------------------------------------------------------------
+
+def test_figures(tmp_path):
+    import matplotlib
+    matplotlib.use("Agg")
+    per_task = per_task_frame({"agentreplay_cap1": [1, 0, 0], "agentreplay_cap3": [1, 1, 0],
+                               "restart@1": [0, 0, 1], "restart+fmt@1": [1, 0, 1], "restart@3": [1, 0, 1],
+                               "restart@5": [1, 1, 1]})
+    table = analyze.recovery_table(per_task)
+    analyze.plot_recovery(table, tmp_path / "bars.png")
+    with_tokens = table.merge(analyze.cost_table(per_task)[["method", "mean_tokens"]], on="method")
+    analyze.plot_recovery_vs_tokens(with_tokens, tmp_path / "scatter.png")
+    assert (tmp_path / "bars.png").stat().st_size > 10_000 and (tmp_path / "scatter.png").stat().st_size > 10_000
+    try:
+        analyze.plot_recovery_vs_tokens(table, tmp_path / "no_tokens.png")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("the scatter needs mean_tokens")
+
+
+@pytest.mark.parametrize("split", ["dev", "heldout"])
+def test_loaders_match_the_committed_baseline_summaries(split):
+    base = analyze.baselines_dir(split)
+    if not os.path.exists(os.path.join(base, "restart.jsonl")):
+        pytest.skip(f"no baseline rows committed in {base}")
+    per_task = analyze.load_all(split)
     rate = per_task.groupby("method").recovered.mean().round(3)
-    with open("results/baselines/qwen3-8b_20261106-0703/format_check_summary.json") as f:
+    with open(os.path.join(base, "format_check_summary.json")) as f:
         summary = json.load(f)
     for method in analyze.BASELINES:
         for variant, suffix in (("without_format_check", ""), ("with_format_check", "+fmt")):

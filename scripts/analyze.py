@@ -4,10 +4,12 @@ One command, from the repo root (no GPU, no models):
     python -m scripts.analyze                 # held-out (the reported numbers)
     python -m scripts.analyze --split dev     # the same on dev, to try it out
 
-Status: the loaders are done. They read every method's committed results into one per-task
-table, written to results/tables/per_task_<split>.csv. The statistics, tables and figures
-are stubs marked "TODO (Shreya)". Each raises NotImplementedError until it is filled in, and
-main() skips it with a message, so the command always runs to the end and writes what is ready.
+The loaders read every method's committed results into one per-task table
+(results/tables/per_task_<split>.csv). From it: cost per task (cost_<split>.csv), recovery with
+bootstrap 95% CIs (recovery_<split>.csv), exact McNemar tests with Holm-adjusted p-values
+(mcnemar_<split>.csv), the harm-mode counts (harm_<split>.csv), and two figures
+(results/figures/recovery_<split>.png, recovery_vs_tokens_<split>.png). A step whose inputs are
+missing is skipped with a message, so the command always runs to the end and writes what it can.
 
 Methods (one row per method and task in the per-task table):
     agentreplay_cap1     the repair loop, attempt cap 1 (primary metric)
@@ -28,7 +30,10 @@ import argparse
 import json
 import os
 
+import numpy as np
 import pandas as pd
+from scipy.stats import binomtest
+from statsmodels.stats.multitest import multipletests
 
 from scripts.format_check_baselines import with_format_check
 from scripts.run_baselines import read_rows
@@ -46,8 +51,8 @@ def graph_dir(split, mode, cap, root="results"):
 
 
 def baselines_dir(split, root="results"):
-    # TODO (Shreya): scripts/run_baselines.py refuses held-out tasks today; once the held-out
-    # baselines run, check they are written here (results/baselines/qwen3-8b_heldout).
+    # the held-out baselines (run 2026-12-02 with --split heldout) are committed here, in
+    # results/baselines/qwen3-8b_heldout
     return os.path.join(root, "baselines", RUN_NAMES[split])
 
 
@@ -164,27 +169,42 @@ def paired(per_task, a, b):
     return x.loc[both].astype(bool), y.loc[both].astype(bool)
 
 
-# ---- statistics, tables and figures (TODO, Shreya) -----------------------------------------------
+# ---- statistics, tables and figures -------------------------------------------------------------
 
 def bootstrap_ci(values, n_boot=10_000, seed=0, level=0.95):
     """Mean of a 0/1 (or numeric) array with a percentile bootstrap CI: (mean, low, high).
 
-    TODO (Shreya): resample tasks with replacement (numpy.random.default_rng(seed)), n_boot
-    times, and take the (1-level)/2 and 1-(1-level)/2 percentiles of the resampled means.
-    Fixed seed, so the tables are reproducible. Test: all-ones input gives (1, 1, 1).
+    Resamples the tasks with replacement n_boot times (numpy.random.default_rng(seed)) and takes
+    the (1-level)/2 and 1-(1-level)/2 percentiles of the resampled means. The seed is fixed, so
+    the tables are reproducible. An empty input gives (nan, nan, nan).
     """
-    raise NotImplementedError("bootstrap_ci")
+    x = np.asarray(values, dtype=float)
+    if x.size == 0:
+        return float("nan"), float("nan"), float("nan")
+    rng = np.random.default_rng(seed)
+    means = x[rng.integers(0, x.size, size=(n_boot, x.size))].mean(axis=1)
+    tail = (1 - level) / 2
+    low, high = np.percentile(means, [100 * tail, 100 * (1 - tail)])
+    return float(x.mean()), float(low), float(high)
 
 
 def mcnemar(a, b):
     """Exact McNemar test on paired 0/1 outcomes: {"n", "a_only", "b_only", "p"}.
 
-    TODO (Shreya): a_only = tasks a recovers and b does not, b_only the reverse; the exact
-    two-sided p-value is the binomial test of a_only out of a_only + b_only at 0.5
-    (scipy.stats.binomtest(...).pvalue, or statsmodels' mcnemar(exact=True)). p = 1.0 when
-    a_only + b_only == 0.
+    a_only = tasks a recovers and b does not, b_only the reverse. The exact two-sided p-value is
+    the binomial test of a_only out of a_only + b_only at 0.5; p = 1.0 when a_only + b_only == 0.
     """
-    raise NotImplementedError("mcnemar")
+    a, b = np.asarray(a, dtype=bool), np.asarray(b, dtype=bool)
+    if a.shape != b.shape:
+        raise ValueError(f"mcnemar needs paired outcomes; got {a.size} and {b.size}")
+    a_only, b_only = int((a & ~b).sum()), int((~a & b).sum())
+    p = 1.0 if a_only + b_only == 0 else min(1.0, float(binomtest(a_only, a_only + b_only, 0.5).pvalue))
+    return {"n": int(a.size), "a_only": a_only, "b_only": b_only, "p": p}
+
+
+def max_attempts(method):
+    """The attempt budget a method row stands for: agentreplay_cap3 -> 3, restart+fmt@1 -> 1."""
+    return int(method.rsplit("cap", 1)[1]) if method.startswith("agentreplay") else int(method.rsplit("@", 1)[1])
 
 
 def method_order(methods):
@@ -224,56 +244,245 @@ def cost_table(per_task):
                                                               for p in ("mean", "n")])
 
 
-def recovery_table(per_task):
-    """One row per method: n, recovered, recovery, ci_low, ci_high -> results/tables/recovery_<split>.csv.
-    Costs are in cost_table.
+RECOVERY_COLUMNS = ["method", "max_attempts", "n", "recovered", "recovery", "ci_low", "ci_high"]
 
-    TODO (Shreya): group per_task by method; recovery and its CI from bootstrap_ci. Order the
-    rows with method_order() (AgentReplay first). Compare agentreplay_cap3 with the <baseline>@3
-    rows and agentreplay_cap1 with the @1 rows.
+
+def recovery_table(per_task):
+    """One row per method: max_attempts, n, recovered, recovery, ci_low, ci_high
+    -> results/tables/recovery_<split>.csv. Costs are in cost_table.
+
+    recovery is the share of failed runs recovered, with a bootstrap 95% CI over tasks. Rows are
+    in method_order() (AgentReplay first). max_attempts is the attempt budget, so agentreplay_cap1
+    reads against the @1 rows and agentreplay_cap3 against the @3 rows.
     """
-    raise NotImplementedError("recovery_table")
+    out = []
+    for method in method_order(per_task.method.unique()):
+        rec = per_task.loc[per_task.method == method, "recovered"].astype(bool).to_numpy()
+        mean, low, high = bootstrap_ci(rec)
+        out.append({"method": method, "max_attempts": max_attempts(method), "n": len(rec),
+                    "recovered": int(rec.sum()), "recovery": round(mean, 3), "ci_low": round(low, 3),
+                    "ci_high": round(high, 3)})
+    return pd.DataFrame(out, columns=RECOVERY_COLUMNS)
+
+
+MCNEMAR_COLUMNS = ["reference", "method", "n", "reference_recovered", "method_recovered", "reference_only",
+                   "method_only", "p", "p_holm"]
 
 
 def mcnemar_table(per_task, reference=REFERENCE):
-    """McNemar of every other method against AgentReplay cap 1 -> results/tables/mcnemar_<split>.csv.
+    """Exact McNemar tests -> results/tables/mcnemar_<split>.csv.
 
-    TODO (Shreya): for each method != reference, x, y = paired(per_task, reference, method);
-    one row with mcnemar(x, y). Decide whether to correct for multiple comparisons (Holm is
-    simple: statsmodels.stats.multitest.multipletests(method="holm")) and say so in the README.
+    Every other method against AgentReplay cap 1 (the reference), plus agentreplay_cap3 against
+    the <baseline>@3 rows (the same attempt budget). reference_only = tasks only the reference
+    recovers, method_only = tasks only the other method recovers. p_holm is Holm-adjusted over
+    all the rows of the table (one family), so it is conservative; p is unadjusted.
     """
-    raise NotImplementedError("mcnemar_table")
+    methods = method_order(per_task.method.unique())
+    pairs = [(reference, m) for m in methods if m != reference]
+    cap3 = "agentreplay_cap3"
+    if reference == REFERENCE and cap3 in methods:
+        pairs += [(cap3, m) for m in methods if not m.startswith("agentreplay") and max_attempts(m) == WITHIN]
+    out = []
+    for ref, method in pairs:
+        x, y = paired(per_task, ref, method)
+        t = mcnemar(x, y)
+        out.append({"reference": ref, "method": method, "n": t["n"], "reference_recovered": int(x.sum()),
+                    "method_recovered": int(y.sum()), "reference_only": t["a_only"],
+                    "method_only": t["b_only"], "p": round(t["p"], 4)})
+    table = pd.DataFrame(out, columns=MCNEMAR_COLUMNS)
+    if len(table):
+        table["p_holm"] = multipletests([r["p"] for r in out], method="holm")[1].round(4)
+    return table
 
 
 def harm_table(harm):
-    """Harm mode -> results/tables/harm_<split>.csv: n, correct_before, correct_after, fixed, broken,
-    net, repaired correct runs, repaired failed runs.
+    """Harm mode -> results/tables/harm_<split>.csv, one row: n, correct_before, correct_after,
+    fixed, broken, net, repaired_correct_runs, repaired_failed_runs, break_rate.
 
-    TODO (Shreya): counts from load_harm(); note in the README that held-out harm mode is the
-    50 failures + 50 sampled correct runs (CHANGES.md 2026-12-01), so break rates are per
-    sampled correct run, not per run in the split.
+    fixed = failed runs the loop made correct, broken = correct runs it made wrong, net = fixed -
+    broken. repaired_* count the runs the loop edited and replayed. break_rate = broken /
+    correct_before. Held-out harm mode is the 50 failures plus 50 sampled correct runs
+    (CHANGES.md 2026-12-01), so break_rate is per sampled correct run, not per run in the split.
     """
-    raise NotImplementedError("harm_table")
+    before, after = harm.correct_before.astype(bool), harm.correct_after.astype(bool)
+    repaired = harm.repaired.astype(bool)
+    fixed, broken = int((~before & after).sum()), int((before & ~after).sum())
+    return pd.DataFrame([{
+        "n": len(harm), "correct_before": int(before.sum()), "correct_after": int(after.sum()),
+        "fixed": fixed, "broken": broken, "net": fixed - broken,
+        "repaired_correct_runs": int((before & repaired).sum()),
+        "repaired_failed_runs": int((~before & repaired).sum()),
+        "break_rate": round(broken / before.sum(), 3) if before.sum() else None}])
+
+
+# Figure style: AgentReplay in blue, baselines in orange, +fmt variants lighter and hatched.
+COLORS = {"agentreplay": "#257de0", "baseline": "#f47230"}
+INK, INK_2, GRID = "#191919", "#666666", "#e3e3e3"
+
+
+def _family(method):
+    return "agentreplay" if method.startswith("agentreplay") else "baseline"
+
+
+def _label(method, with_budget=True):
+    """agentreplay_cap1 -> 'AgentReplay', restart+fmt@3 -> 'restart +fmt' (and '@3' with_budget)."""
+    if method.startswith("agentreplay"):
+        name = "AgentReplay"
+        return f"{name} cap {max_attempts(method)}" if with_budget else name
+    base, n = method.rsplit("@", 1)
+    name = base.replace("+fmt", " +fmt").replace("teacher_restart", "teacher restart").replace("error_only", "error-only")
+    return f"{name} @{n}" if with_budget else name
+
+
+def _style(method):
+    from matplotlib.colors import to_rgb
+    color = COLORS[_family(method)]
+    if "+fmt" in method:  # lighter fill, hatched in the full colour
+        rgb = np.array(to_rgb(color))
+        return {"facecolor": tuple(rgb + (1 - rgb) * 0.55), "edgecolor": color, "hatch": "////"}
+    return {"facecolor": color, "edgecolor": color, "hatch": None}
+
+
+def _axes_style(ax):
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(INK_2)
+    ax.tick_params(colors=INK_2, labelcolor=INK, labelsize=8)
+    ax.grid(axis="y", color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+
+
+def _legend_handles():
+    from matplotlib.patches import Patch
+    return [Patch(facecolor=COLORS["agentreplay"], edgecolor=COLORS["agentreplay"], label="AgentReplay"),
+            Patch(**_style("restart@1"), label="baseline"),
+            Patch(**_style("restart+fmt@1"), label="baseline + format check")]
 
 
 def plot_recovery(table, path):
     """Bar chart of recovery with 95% CI error bars, one bar per method -> results/figures/recovery_<split>.png.
 
-    TODO (Shreya): matplotlib, from recovery_table's output; AgentReplay bars in one colour,
-    baselines in another, +fmt variants hatched or lighter. Label the y axis "recovery (share of
-    failed runs)", 0 to 1.
+    One panel per attempt budget (1 attempt: agentreplay_cap1 and the @1 rows; 3 attempts:
+    agentreplay_cap3 and the @3 rows; then any @k), sharing the y axis, so each panel compares
+    methods at the same budget. AgentReplay in blue, baselines in orange, +fmt lighter and hatched.
     """
-    raise NotImplementedError("plot_recovery")
+    import matplotlib.pyplot as plt
+    budgets = sorted(table.max_attempts.unique())
+    sizes = [int((table.max_attempts == b).sum()) for b in budgets]
+    fig, axes = plt.subplots(1, len(budgets), sharey=True, squeeze=False,
+                             figsize=(1.4 + 0.42 * sum(sizes), 3.8), gridspec_kw={"width_ratios": sizes})
+    for ax, budget in zip(axes[0], budgets):
+        rows = table[table.max_attempts == budget]
+        x = np.arange(len(rows))
+        for i, (_, r) in enumerate(rows.iterrows()):
+            ax.bar(x[i], r.recovery, width=0.72, linewidth=0.8, **_style(r.method))
+        rec, low, high = (rows[c].to_numpy(dtype=float) for c in ("recovery", "ci_low", "ci_high"))
+        ax.errorbar(x, rec, yerr=np.vstack([rec - low, high - rec]), fmt="none", ecolor=INK_2, elinewidth=1,
+                    capsize=2.5)
+        ax.set_xticks(x, [_label(m, with_budget=False) for m in rows.method], rotation=40, ha="right")
+        ax.set_title(f"{budget} attempt{'s' if budget > 1 else ''}", fontsize=9, color=INK)
+        ax.set_xlim(-0.6, len(rows) - 0.4)
+        _axes_style(ax)
+    axes[0][0].set_ylim(0, 1)
+    axes[0][0].set_ylabel("recovery (share of failed runs)", color=INK, fontsize=9)
+    n = int(table.n.max())
+    fig.suptitle(f"Recovery of the {n} failed runs, with bootstrap 95% CIs", x=0.01, y=0.98, ha="left",
+                 fontsize=10, color=INK)
+    fig.legend(handles=_legend_handles(), loc="upper left", bbox_to_anchor=(0.005, 0.93), ncol=3,
+               frameon=False, fontsize=8)
+    fig.tight_layout(rect=(0, 0, 1, 0.9))
+    fig.savefig(path, dpi=200)
+    plt.close(fig)
+    print(f"Wrote {path}")
+
+
+def _place_labels(ax, points, labels, fontsize=7):
+    """Put each label next to its point, trying a few offsets so labels don't overlap each other
+    or any marker."""
+    from matplotlib.transforms import Bbox
+    fig = ax.figure
+    renderer = fig.canvas.get_renderer()
+    taken = []  # display-space boxes already used: every marker, then each placed label
+    for x, y in points:
+        px, py = ax.transData.transform((x, y))
+        taken.append(Bbox.from_extents(px - 7, py - 7, px + 7, py + 7))
+    offsets = [(8, -3, "left"), (-8, -3, "right"), (0, 9, "center"), (0, -15, "center"), (8, 6, "left"),
+               (-8, 6, "right"), (8, -12, "left"), (-8, -12, "right"), (0, 18, "center"), (0, -24, "center"),
+               (14, 14, "left"), (-14, 14, "right"), (14, -20, "left"), (-14, -20, "right")]
+    for (x, y), text in zip(points, labels):
+        for dx, dy, ha in offsets:
+            t = ax.annotate(text, (x, y), xytext=(dx, dy), textcoords="offset points", ha=ha,
+                            fontsize=fontsize, color=INK)
+            box = t.get_window_extent(renderer).expanded(1.04, 1.2)
+            if not any(box.overlaps(b) for b in taken) and ax.bbox.contains(box.x0, box.y0) \
+                    and ax.bbox.contains(box.x1, box.y1):
+                taken.append(box)
+                break
+            t.remove()
+        else:  # nothing free: first offset
+            dx, dy, ha = offsets[0]
+            ax.annotate(text, (x, y), xytext=(dx, dy), textcoords="offset points", ha=ha, fontsize=fontsize,
+                        color=INK)
 
 
 def plot_recovery_vs_tokens(table, path):
-    """Scatter: x = mean tokens per task, y = recovery (with CI bars), one labelled point per method
+    """Scatter: x = mean tokens per task (log), y = recovery (with CI bars), one labelled point per method
     -> results/figures/recovery_vs_tokens_<split>.png.
 
-    TODO (Shreya): from recovery_table's output. A log x axis may read better (restart@1 vs
-    agentreplay_cap3 spans an order of magnitude).
+    `table` is recovery_table's output with cost_table's mean_tokens joined on (main does this).
+    Circles are 1-attempt rows, squares 3 attempts, triangles any other k; a thin line joins the
+    budgets of the same method. AgentReplay in blue, baselines in orange, +fmt open markers.
     """
-    raise NotImplementedError("plot_recovery_vs_tokens")
+    import matplotlib.pyplot as plt
+    if "mean_tokens" not in table:
+        raise ValueError("plot_recovery_vs_tokens needs a mean_tokens column (join cost_table on method)")
+    t = table.dropna(subset=["mean_tokens"])
+    fig, ax = plt.subplots(figsize=(7.2, 4.6))
+    markers = {1: "o", WITHIN: "s"}
+    for name, g in t.groupby(t.method.map(lambda m: _label(m, with_budget=False)), sort=False):
+        g = g.sort_values("max_attempts")
+        color = COLORS[_family(g.method.iloc[0])]
+        if len(g) > 1:
+            ax.plot(g.mean_tokens, g.recovery, color=color, linewidth=1, alpha=0.5, zorder=1)
+    for _, r in t.iterrows():
+        color = COLORS[_family(r.method)]
+        top = 2 if _family(r.method) == "agentreplay" else 0  # AgentReplay drawn over a baseline at the same spot
+        ax.errorbar(r.mean_tokens, r.recovery, yerr=[[r.recovery - r.ci_low], [r.ci_high - r.recovery]],
+                    fmt="none", ecolor=color, elinewidth=1, alpha=0.45, capsize=0, zorder=2 + top)
+        ax.scatter(r.mean_tokens, r.recovery, s=42, marker=markers.get(r.max_attempts, "^"), zorder=3 + top,
+                   facecolor="white" if "+fmt" in r.method else color, edgecolor=color, linewidth=1.6)
+    ax.set_xscale("log")
+    ax.set_ylim(0, 1)
+    lo, hi = t.mean_tokens.min(), t.mean_tokens.max()
+    ax.set_xlim(lo / 1.6, hi * 1.9)
+    from matplotlib.ticker import FuncFormatter
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v / 1000:g}k"))
+    ax.xaxis.set_minor_formatter(FuncFormatter(lambda v, _: f"{v / 1000:g}k" if str(int(v))[0] in "25" else ""))
+    ax.set_xlabel("mean tokens per task (log scale)", color=INK, fontsize=9)
+    ax.set_ylabel("recovery (share of failed runs)", color=INK, fontsize=9)
+    ax.tick_params(which="minor", colors=INK_2, labelcolor=INK, labelsize=8)
+    _axes_style(ax)
+    ax.grid(axis="x", which="major", color=GRID, linewidth=0.8)
+    from matplotlib.lines import Line2D
+    handles = [Line2D([], [], marker="o", linestyle="", markerfacecolor=COLORS["agentreplay"],
+                      markeredgecolor=COLORS["agentreplay"], label="AgentReplay"),
+               Line2D([], [], marker="o", linestyle="", markerfacecolor=COLORS["baseline"],
+                      markeredgecolor=COLORS["baseline"], label="baseline"),
+               Line2D([], [], marker="o", linestyle="", markerfacecolor="white", markeredgecolor=COLORS["baseline"],
+                      label="baseline + format check"),
+               Line2D([], [], marker="o", linestyle="", color=INK_2, label="1 attempt"),
+               Line2D([], [], marker="s", linestyle="", color=INK_2, label=f"{WITHIN} attempts")]
+    if (~t.max_attempts.isin(markers)).any():
+        handles.append(Line2D([], [], marker="^", linestyle="", color=INK_2, label="k attempts"))
+    ax.legend(handles=handles, loc="upper left", frameon=False, fontsize=7.5, ncol=2)
+    ax.set_title(f"Recovery against cost ({int(t.n.max())} failed runs; bars: bootstrap 95% CIs)",
+                 loc="left", fontsize=10, color=INK)
+    fig.tight_layout()
+    _place_labels(ax, list(zip(t.mean_tokens, t.recovery)), [_label(m) for m in t.method])
+    fig.savefig(path, dpi=200)
+    plt.close(fig)
+    print(f"Wrote {path}")
 
 
 # ---- main ------------------------------------------------------------------------------------------
@@ -282,7 +491,7 @@ def run_step(name, fn, *args):
     try:
         return fn(*args)
     except NotImplementedError:
-        print(f"  TODO (Shreya): {name} is not implemented yet; skipped")
+        print(f"  {name} is not implemented; skipped")
         return None
 
 
@@ -313,14 +522,19 @@ def main(argv=None):
     matplotlib.use("Agg")
     table = run_step("recovery_table", recovery_table, per_task)
     if table is not None:
-        table.to_csv(os.path.join(tables, f"recovery_{args.split}.csv"), index=False)
+        path = os.path.join(tables, f"recovery_{args.split}.csv")
+        table.to_csv(path, index=False)
+        print(f"Wrote {path}")
         run_step("plot_recovery", plot_recovery, table, os.path.join(figures, f"recovery_{args.split}.png"))
-        run_step("plot_recovery_vs_tokens", plot_recovery_vs_tokens, table,
+        run_step("plot_recovery_vs_tokens", plot_recovery_vs_tokens,
+                 table.merge(cost[["method", "mean_tokens"]], on="method", how="left"),
                  os.path.join(figures, f"recovery_vs_tokens_{args.split}.png"))
     if REFERENCE in set(per_task.method):
         mc = run_step("mcnemar_table", mcnemar_table, per_task)
         if mc is not None:
-            mc.to_csv(os.path.join(tables, f"mcnemar_{args.split}.csv"), index=False)
+            path = os.path.join(tables, f"mcnemar_{args.split}.csv")
+            mc.to_csv(path, index=False)
+            print(f"Wrote {path}")
     else:
         print(f"  no {REFERENCE} results yet; McNemar skipped")
     harm = load_harm(args.split, args.root)
@@ -329,7 +543,9 @@ def main(argv=None):
     else:
         ht = run_step("harm_table", harm_table, harm)
         if ht is not None:
-            ht.to_csv(os.path.join(tables, f"harm_{args.split}.csv"), index=False)
+            path = os.path.join(tables, f"harm_{args.split}.csv")
+            ht.to_csv(path, index=False)
+            print(f"Wrote {path}")
     print("Done.")
 
 

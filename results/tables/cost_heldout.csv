@@ -1,0 +1,15 @@
+method,n_tasks,mean_tokens,n_tokens,mean_llm_calls,n_llm_calls,mean_tool_calls,n_tool_calls,mean_seconds,n_seconds
+agentreplay_cap1,50,9355.7,50,5.0,50,1.8,50,40.2,50
+agentreplay_cap3,50,15018.7,50,8.3,50,5.0,50,78.1,50
+restart@1,50,6330.1,50,5.2,50,4.4,50,35.3,50
+restart@3,50,15063.7,50,13.2,50,10.9,50,77.5,50
+restart+fmt@1,50,6478.7,50,5.3,50,4.4,50,38.0,50
+restart+fmt@3,50,15269.8,50,13.2,50,10.7,50,81.0,50
+error_only@1,50,7469.2,50,5.6,50,4.8,50,33.4,50
+error_only@3,50,20645.7,50,14.8,50,12.7,50,86.8,50
+error_only+fmt@1,50,7725.8,50,5.7,50,4.8,50,34.4,50
+error_only+fmt@3,50,19729.9,50,14.1,50,11.9,50,83.9,50
+teacher_restart@1,50,5074.6,50,4.9,50,3.7,50,38.6,50
+teacher_restart@3,50,13128.0,50,12.2,50,9.3,50,91.7,50
+teacher_restart+fmt@1,50,5155.4,50,5.0,50,3.7,50,38.8,50
+teacher_restart+fmt@3,50,13311.8,50,12.3,50,9.2,50,92.6,50
