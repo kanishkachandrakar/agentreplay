@@ -11,6 +11,12 @@ agentreplay_cap3,code_error,2,2,1.0,1.0,1.0
 agentreplay_cap3,format,16,6,0.375,0.125,0.625
 agentreplay_cap3,benchmark_issue,6,1,0.167,0.0,0.5
 agentreplay_cap3,all,50,12,0.24,0.12,0.36
+oracle_step,data_handling,19,2,0.105,0.0,0.2631578947368421
+oracle_step,method,7,3,0.429,0.14285714285714285,0.7142857142857143
+oracle_step,code_error,2,1,0.5,0.0,1.0
+oracle_step,format,16,9,0.562,0.3125,0.8125
+oracle_step,benchmark_issue,6,0,0.0,0.0,0.0
+oracle_step,all,50,15,0.3,0.18,0.44
 restart@1,data_handling,19,1,0.053,0.0,0.15789473684210525
 restart@1,method,7,2,0.286,0.0,0.7142857142857143
 restart@1,code_error,2,1,0.5,0.0,1.0
