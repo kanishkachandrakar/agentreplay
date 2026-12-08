@@ -1,0 +1,19 @@
+subset,vote,runs,recovered
+all,names the labeled step,19,7
+all,names another step,15,3
+all,abstains,16,1
+benchmark_issue,names the labeled step,0,0
+benchmark_issue,names another step,5,1
+benchmark_issue,abstains,1,0
+code_error,names the labeled step,2,2
+code_error,names another step,0,0
+code_error,abstains,0,0
+data_handling,names the labeled step,11,1
+data_handling,names another step,3,0
+data_handling,abstains,5,0
+format,names the labeled step,4,3
+format,names another step,5,2
+format,abstains,7,1
+method,names the labeled step,2,1
+method,names another step,2,0
+method,abstains,3,0

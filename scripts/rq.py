@@ -12,10 +12,8 @@ and the 2-of-3 vote, from results/graph/<split>_oracle_cap1/outcomes.jsonl:
     NONE matches a NONE label (the vote never decides NONE, as in voting.vote);
   - the same accuracy (and CI) excluding the tasks labeled benchmark_issue.
 RQ3, recovery by the final label's category: AgentReplay (cap 1 and cap 3), the oracle-step run
-(results/oracle_step/<split>) if it exists, and the baselines once their row files are committed
-(scripts/analyze.py's loaders, so they are picked up without changes here).
-CIs come from scripts/analyze.py's bootstrap_ci (seed 0); until that is implemented, the CI
-columns are left empty and a note is printed.
+(results/oracle_step/<split>) if it exists, and the baselines (scripts/analyze.py's loaders).
+CIs come from scripts/analyze.py's bootstrap_ci (seed 0).
 Writes results/tables/rq2.csv and rq3.csv (rq2_<split>.csv / rq3_<split>.csv for dev).
 """
 import argparse
@@ -56,7 +54,7 @@ def predictions(outcomes):
 
 
 def ci(values):
-    """(low, high) from analyze.bootstrap_ci, or (None, None) while it is a TODO or there is no data."""
+    """(low, high) from analyze.bootstrap_ci, or (None, None) when there is no data."""
     if not len(values):
         return None, None
     try:
@@ -155,7 +153,7 @@ def main(argv=None):
     t3.to_csv(os.path.join(tables, f"rq3{suffix}.csv"), index=False)
     print("\nRQ3: recovery by final category\n" + t3.to_string(index=False))
     if t2.ci_low.isna().all():
-        print("\nNote: the CI columns are empty until scripts/analyze.py's bootstrap_ci is implemented (TODO, Shreya).")
+        print("\nNote: the CI columns are empty: no runs to resample.")
     print(f"\nWrote {tables}/rq2{suffix}.csv and rq3{suffix}.csv")
 
 

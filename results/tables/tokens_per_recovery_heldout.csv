@@ -1,0 +1,15 @@
+method,n,recovered,mean_tokens,tokens_per_recovery
+agentreplay_cap1,50,11,9355.7,42526.0
+agentreplay_cap3,50,12,15018.7,62578.0
+restart@1,50,7,6330.1,45215.0
+restart@3,50,12,15063.7,62765.0
+restart+fmt@1,50,8,6478.7,40492.0
+restart+fmt@3,50,16,15269.8,47718.0
+error_only@1,50,6,7469.2,62243.0
+error_only@3,50,13,20645.7,79407.0
+error_only+fmt@1,50,10,7725.8,38629.0
+error_only+fmt@3,50,18,19729.9,54805.0
+teacher_restart@1,50,15,5074.6,16915.0
+teacher_restart@3,50,22,13128.0,29836.0
+teacher_restart+fmt@1,50,15,5155.4,17185.0
+teacher_restart+fmt@3,50,23,13311.8,28939.0

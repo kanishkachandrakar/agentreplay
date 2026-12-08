@@ -46,9 +46,74 @@ We assume:
 - [x] Held-out worker run (180 questions)
 - [x] LangGraph loop: diagnose (3-agent voting) → repair → replay → check
 - [x] Held-out evaluation of the loop (oracle cap 1 and 3, harm mode)
-- [ ] Held-out baselines, analysis tables and the demo UI
+- [x] Held-out baselines (restart, error-only, teacher-restart; each with the format check)
+- [x] Human labels of the 50 held-out failures, adjudicated into `labels/final.csv`
+- [x] Analysis: RQ1 to RQ3, ablations (format check off, oracle step), error analysis
+- [x] Demo UI (Streamlit), dry run on a Colab T4
 
 How we address the TA's proposal feedback: [docs/ta_feedback.md](docs/ta_feedback.md).
+
+## Tutorial: from a fresh clone
+Two paths. **A** needs no GPU and no models and takes about 10 minutes: it runs the tests and
+rebuilds every table and figure in the report and slides from the committed results. **B** reruns
+the experiments on a Colab T4, which takes many hours of GPU time (each notebook gives its own estimate).
+
+### A. Check the code and rebuild the results (any laptop)
+```
+git clone https://github.com/kanishkachandrakar/agentreplay.git
+cd agentreplay
+python3 -m venv .venv
+source .venv/bin/activate              # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python -m pytest tests -q              # all pass; no GPU, models or dataset needed
+python -m scripts.analyze              # RQ1: recovery, McNemar, cost, harm, figures
+python -m scripts.rq                   # RQ2 and RQ3 against labels/final.csv
+python -m scripts.error_analysis       # the report's error analysis
+git status --short results/tables      # empty: the rebuilt tables match the committed ones
+```
+Tested from a fresh clone with Python 3.13 (2026-12-06): the rebuilt tables match the committed
+ones byte for byte. The figures may differ slightly in pixels from one machine to another, so
+`git status` can list them as modified; that is expected.
+
+Key lines to check:
+- `scripts.analyze`: `Wrote results/tables/recovery_heldout.csv`, and in that file
+  `agentreplay_cap1,1,50,11,0.22,0.12,0.34`.
+- `scripts.rq`: the RQ2 table's `8B forward` row has accuracy `0.52`.
+- `scripts.error_analysis`: `AgentReplay cap 1, then teacher-restart +fmt: 21/50 recovered;
+  teacher-restart +fmt within 2 attempts: 22/50`.
+
+Where each reported number comes from:
+
+| Result | File | Command |
+|---|---|---|
+| RQ1 recovery with 95% CIs | `results/tables/recovery_heldout.csv` | `scripts.analyze` |
+| RQ1 paired tests (McNemar, Holm) | `results/tables/mcnemar_heldout.csv` | `scripts.analyze` |
+| Cost per task (tokens, LLM calls, tool calls, seconds) | `results/tables/cost_heldout.csv` | `scripts.analyze` |
+| Harm on correct runs | `results/tables/harm_heldout.csv` | `scripts.analyze` |
+| Figures | `results/figures/*.png` | `scripts.analyze` |
+| RQ2 localization | `results/tables/rq2.csv` | `scripts.rq` |
+| RQ3 by failure category, oracle step | `results/tables/rq3.csv` | `scripts.rq` |
+| Error analysis, tokens per recovery | `results/tables/error_analysis_heldout.csv`, `tokens_per_recovery_heldout.csv` | `scripts.error_analysis` |
+
+### B. Rerun the experiments (Colab T4)
+Each notebook installs Ollama 0.40.16, pulls the frozen models, checks their IDs, and says how long
+it takes. Run them in this order, each in a T4 runtime:
+1. `notebooks/pilot.ipynb`: the worker on 50 dev questions; its 19 failures are the dev set.
+2. `notebooks/baselines.ipynb`: restart and error-only on the 19 dev failures.
+3. `notebooks/diagnose.ipynb`: diagnose, repair and replay on dev (prompt tuning; prompts are
+   frozen at git tag `prompts-v3-frozen`).
+4. `notebooks/heldout_and_teacher.ipynb`: the held-out worker run (180 questions, 50 failures),
+   teacher-restart on dev, and the format check on the dev baselines.
+5. `notebooks/heldout_baselines.ipynb`: the three baselines and their format check on the 50
+   held-out failures.
+6. `notebooks/graph.ipynb`: the repair loop (dev, held-out cap 1 and cap 3, harm mode), and in
+   Part C the held-out ablations (oracle step, format check off).
+
+Then label the held-out failures (`docs/labeling_guide.md`, `scripts/agreement.py`,
+`scripts/finalize_labels.py`) and run path A's last three commands. Outputs at temperature 0 can
+differ across Ollama versions (see `CHANGES.md`, 2026-12-03), so pin 0.40.16 as the notebooks do.
+
+To run the demo: [Demo setup](#demo-setup) and [Run the demo](#run-the-demo).
 
 ## Layout
 ```
@@ -59,13 +124,16 @@ agentreplay/   data.py (DABench + splits), agent.py (worker + traces),
                voting.py (2-of-3 vote), graph.py (the LangGraph repair loop)
 scripts/       run_pilot.py, run_baselines.py, run_repair.py, inspect_repair.py,
                show_trace.py, agreement.py, localization.py, format_check_baselines.py,
-               run_graph.py, demo_latency.py, analyze.py
+               run_graph.py, run_oracle_step.py, demo_latency.py, finalize_labels.py,
+               analyze.py (RQ1), rq.py (RQ2, RQ3), error_analysis.py
 demo/          app.py (the Streamlit demo page), backend.py (its backend), saved/ (diagnoses for
                fast mode), traces/ (the demo tasks' pilot traces), sample_inputs.json
-notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb, heldout_and_teacher.ipynb, graph.ipynb,
-               demo_server.ipynb (Colab)
+notebooks/     pilot.ipynb, baselines.ipynb, diagnose.ipynb, heldout_and_teacher.ipynb,
+               heldout_baselines.ipynb, graph.ipynb, demo_server.ipynb (Colab)
+labels/        dev_key.csv (dev practice key), adjudication.csv, final.csv (held-out ground truth)
 docs/          labeling_guide.md, label_sheet_template.csv, ta_feedback.md,
-               prompt_log.md (prompt versions and dev results), demo_latency.md (demo timings: T4 dry run, laptop)
+               prompt_log.md (prompt versions and dev results), demo_latency.md (demo timings: T4 dry run, laptop),
+               demo_recording.md (how to record the backup demo video)
 tests/         unit tests, no GPU needed (python -m pytest tests -q)
 results/       run outputs (traces are git-ignored; summaries are committed)
 CHANGES.md     deviations from the proposal, with reasons
@@ -158,8 +226,7 @@ flowchart LR
   only afterwards to count wrong→right fixes and right→wrong breaks. Gold answers are never
   shown to a model.
 
-`vote()` comes from [agentreplay/voting.py](agentreplay/voting.py); the runner stops at once if it
-is not implemented yet. With Ollama running, `qwen3:14b` and the frozen `qwen3:8b` pulled:
+`vote()` comes from [agentreplay/voting.py](agentreplay/voting.py). With Ollama running, `qwen3:14b` and the frozen `qwen3:8b` pulled:
 ```
 python -m scripts.run_graph --mode oracle --attempt_cap 1 --traces_dir <folder with the pilot's trace_<id>.json files>
 python -m scripts.run_graph --mode oracle --attempt_cap 3 --extend_from results/graph/dev_oracle_cap1 --traces_dir <...>
@@ -216,6 +283,8 @@ picker, but it is not recovered on 0.40.16. All timings: [docs/demo_latency.md](
 **Third choice, if neither tunnel works:** use Ollama on the Mac:
 `export OLLAMA_HOST=http://localhost:11434`. The fast path takes about 4.5 min per task there. Run
 `backend.warmup()` (or the page's **Warm up** button) first.
+
+To record the backup video of the demo, follow [docs/demo_recording.md](docs/demo_recording.md).
 
 The tunnel URL is public and has no password, so don't share it. It changes whenever the tunnel
 restarts. ngrok's free tier can show a browser warning page. For ngrok hosts only, the demo's Ollama
@@ -326,6 +395,23 @@ and two figures in `results/figures/`: `recovery_<split>.png` (recovery with CIs
 attempt budget) and `recovery_vs_tokens_<split>.png` (recovery against mean tokens per task, log
 scale).
 
+RQ2 and RQ3 against the adjudicated labels, and the error analysis in the report (no GPU):
+```
+python -m scripts.rq                     # results/tables/rq2.csv, rq3.csv
+python -m scripts.error_analysis         # results/tables/error_analysis_heldout.csv, tokens_per_recovery_heldout.csv
+```
+`rq2.csv`: faulty-step accuracy of each diagnoser and the 2-of-3 vote against `labels/final.csv`,
+with abstention rates and the same accuracy without the benchmark_issue runs. `rq3.csv`: recovery
+by the final label's category for every method, including the oracle-step run.
+`error_analysis_heldout.csv`: AgentReplay cap 1 runs and recoveries by what the vote decided (the
+labeled step, another step, or abstain), overall and per category. `tokens_per_recovery_heldout.csv`:
+mean tokens per task × tasks / recovered runs, per method. It also prints AgentReplay cap 1 followed
+by teacher-restart +fmt against two teacher-restart +fmt attempts.
+
+The oracle-step ablation (repair at the human-labeled step; GPU, `graph.ipynb` Part C) is
+`python -m scripts.run_oracle_step --split heldout --labels labels/final.csv --traces_dir <held-out traces>`,
+written to `results/oracle_step/heldout/`.
+
 ## Data
 DABench is downloaded at runtime from the InfiAgent repository and is not stored here. The
 code is Apache-2.0 and the data is CC BY-NC 4.0. Source, the CSV-grouped split and what is
@@ -382,4 +468,16 @@ committed: [data/README.md](data/README.md).
   - Held-out, harm mode (50 failed + 50 correct runs, seed 0; not told which runs failed): 73/100
     abstained at the vote and 27 were repaired (11 correct runs, 16 failed runs). 2 failed runs were
     fixed (522, 554) and no correct run was broken, so 50 → 52 of 100 correct. 6.7k tokens and 24 s per task.
-  - The baselines have not been run on held-out yet, so there is no held-out comparison so far.
+  - Held-out baselines on the same 50 failures (3 attempts each): at 1 attempt restart 7, error-only 6
+    and teacher-restart 15 of 50 (8, 10 and 15 with the format check); within 3 attempts 12, 13 and
+    22 (16, 18 and 23). No difference with AgentReplay is significant after Holm (smallest adjusted
+    p 0.14). Per recovered run, AgentReplay cap 1 spends 42.5k tokens and teacher-restart +fmt 17.2k.
+    Tables: `results/tables/recovery_heldout.csv`, `mcnemar_heldout.csv`, `cost_heldout.csv`.
+  - RQ2 (`results/tables/rq2.csv`): the labeled faulty step is found by 14B forward in 36% of the 50
+    runs, 14B backward 36%, 8B forward 52% and the 2-of-3 vote 38% (it abstains on 32%). The two
+    labelers agreed on the step in 88%.
+  - RQ3 (`results/tables/rq3.csv`): AgentReplay cap 1 recovers code errors 2/2, format 6/16,
+    method 1/7, benchmark issue 1/6 and data handling 1/19.
+  - Ablations: with the format check off, 9/50 (`results/graph/heldout_oracle_cap1_nofmt`); repaired
+    at the human-labeled step, 15/50 at 3.6k tokens per task (`results/oracle_step/heldout`).
+    Error analysis: `python -m scripts.error_analysis`.
