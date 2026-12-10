@@ -208,3 +208,51 @@ def test_ngrok_header_only_for_ngrok_hosts(monkeypatch, host, ngrok):
     OllamaLLM(host=host).chat([{"role": "user", "content": "hi"}])
     check_model("qwen3:8b", "500a1f067a9f", host)
     assert sent == [want] * 3  # the chat call, /api/tags and /api/version
+
+
+def capture_posts(monkeypatch):
+    sent = []
+
+    def post(url, json, headers, timeout):
+        sent.append((url, json))
+        return Captured({"message": {"content": "OK"}})
+
+    monkeypatch.setattr(requests, "post", post)
+    return sent
+
+
+def test_warmup_8b_first_14b_last_with_keep_alive(monkeypatch):
+    sent = capture_posts(monkeypatch)
+    w = backend.warmup("http://h:1")
+    assert w["ok"] and list(w["seconds"]) == ["qwen3:8b", "qwen3:14b"]
+    assert [b["model"] for _, b in sent] == ["qwen3:8b", "qwen3:14b"]  # the 14B is left loaded
+    assert all(b["keep_alive"] == "60m" for _, b in sent)
+    assert sent[1][1]["options"]["num_ctx"] == g.TEACHER_CTX  # as the loop calls it: no reload
+
+
+def test_keep_warm_is_a_one_token_14b_prompt(monkeypatch):
+    sent = capture_posts(monkeypatch)
+    p = backend.keep_warm("http://h:1")
+    assert p["ok"] and "qwen3:14b answered" in p["message"]
+    (url, body), = sent
+    assert url == "http://h:1/api/chat" and body["model"] == "qwen3:14b" and body["keep_alive"] == "60m"
+    assert body["options"]["num_predict"] == 1 and body["options"]["num_ctx"] == g.TEACHER_CTX
+    monkeypatch.setattr(requests, "post", refuse)
+    p = backend.keep_warm("http://h:1")
+    assert not p["ok"] and "failed" in p["message"]
+
+
+def test_every_live_model_call_sends_keep_alive_but_evaluated_runs_do_not(monkeypatch):
+    from scripts.run_graph import make_models
+    sent = capture_posts(monkeypatch)
+    m = backend.live_models("http://h:1")
+    llms = [llm for llm, _ in m.diagnosers] + [m.worker, m.teacher(1), m.teacher(2)]
+    for llm in llms:
+        llm.chat([{"role": "user", "content": "hi"}])
+    assert len(sent) == 6 and all(b["keep_alive"] == "60m" for _, b in sent)
+    assert sent[-1][1]["options"]["temperature"] > 0  # attempt 2 keeps its retry sampling
+    sent.clear()
+    e = make_models("http://h:1")
+    for llm in [llm for llm, _ in e.diagnosers] + [e.worker, e.teacher(1)]:
+        llm.chat([{"role": "user", "content": "hi"}])
+    assert sent and all("keep_alive" not in b for _, b in sent)  # the frozen pipeline's requests are unchanged

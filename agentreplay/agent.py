@@ -44,18 +44,24 @@ def ollama_headers(host):
 
 
 class OllamaLLM:
-    """Minimal client for a local Ollama server (no API key)."""
+    """Minimal client for a local Ollama server (no API key).
+
+    keep_alive (e.g. "60m"), if set, is sent with every request so Ollama keeps the model loaded that
+    long after it (the demo sets it). None sends nothing, as in every evaluated run, so the server's
+    default applies."""
 
     def __init__(self, model="qwen3:8b", host="http://localhost:11434", temperature=0.0,
-                 num_ctx=8192, seed=0):
-        self.model, self.host = model, host
+                 num_ctx=8192, seed=0, keep_alive=None):
+        self.model, self.host, self.keep_alive = model, host, keep_alive
         self.options = {"temperature": temperature, "num_ctx": num_ctx, "seed": seed}
 
     def chat(self, messages):
+        body = {"model": self.model, "messages": messages, "stream": False, "think": False, "options": self.options}
+        if self.keep_alive is not None:
+            body["keep_alive"] = self.keep_alive
         r = requests.post(
             f"{self.host}/api/chat",
-            json={"model": self.model, "messages": messages, "stream": False,
-                  "think": False, "options": self.options},
+            json=body,
             headers=ollama_headers(self.host),
             timeout=600,
         )

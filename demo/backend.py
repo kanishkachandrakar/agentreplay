@@ -5,7 +5,8 @@ replay_node, check_node, next_node) and scripts/run_graph.py's models, so the de
 the evaluated pipeline (oracle mode, attempt cap 1 by default). Nothing here decides anything.
 
     check_ollama()  is Ollama reachable, with qwen3:8b and qwen3:14b at the frozen IDs?
-    warmup()        one throwaway prompt to each model, so the first live call doesn't pay the load
+    warmup()        one throwaway prompt to each model (8B first, 14B last: the loop's first call is the 14B)
+    keep_warm()     a one-token prompt to the 14B, so Ollama keeps it loaded (the page's Keep warm toggle)
     run_live(task_id, mode="full" | "fast", on_progress=callback)
 
 on_progress gets one event per phase, as a dict {phase, status, seconds, payload}:
@@ -25,6 +26,10 @@ on_progress gets one event per phase, as a dict {phase, status, seconds, payload
 oracle cap-1 run), sends them with saved=True, and runs repair -> replay -> check live.
 An error is an event, never an exception: run_live returns {"ok": False, ...} after it.
 
+Every model call from here sends keep_alive=KEEP_ALIVE ("60m"), so Ollama keeps the model loaded for
+an hour after it whatever the server's OLLAMA_KEEP_ALIVE is. The server still holds one model at a
+time (OLLAMA_MAX_LOADED_MODELS=1 on the Colab T4), so a call to the other model swaps it out.
+
 Environment:
     OLLAMA_HOST         default http://localhost:11434 (a bare host:port gets http://)
     AGENTREPLAY_TRACES  folder with the worker's trace_<id>.json (default: demo/traces, the committed
@@ -41,7 +46,7 @@ import time
 import requests
 
 from agentreplay import data, graph as g
-from agentreplay.agent import OllamaLLM
+from agentreplay.agent import OllamaLLM, ollama_headers
 from agentreplay.baselines import FROZEN_TEACHER, FROZEN_WORKER, check_model
 from scripts.run_baselines import load_failed_traces
 from scripts.run_graph import make_models
@@ -53,6 +58,7 @@ TRACES_DIR = os.path.join(DEMO_DIR, "traces")  # the dev pilot traces of the dem
 MODES = ("full", "fast")
 REQUIRED = (FROZEN_WORKER, FROZEN_TEACHER)
 CLIP = 2000  # characters of a step's output or error sent to the UI
+KEEP_ALIVE = "60m"  # sent with every model call from the demo (evaluated runs send none)
 
 
 def ollama_host():
@@ -96,13 +102,39 @@ def check_ollama(host=None):
     return out
 
 
+def teacher_llm(host):
+    """The 14B as the loop's diagnosers and first repair call it (Ollama reloads a model when num_ctx changes)."""
+    return OllamaLLM(model=FROZEN_TEACHER["model"], host=host, num_ctx=g.TEACHER_CTX, keep_alive=KEEP_ALIVE)
+
+
+def worker_llm(host):
+    return OllamaLLM(model=FROZEN_WORKER["model"], host=host, keep_alive=KEEP_ALIVE)  # the worker's default context
+
+
+def live_models(host):
+    """run_graph's models for the loop, with keep_alive=KEEP_ALIVE on every one (the teacher too, per attempt)."""
+    models = make_models(host)
+    for llm, _ in models.diagnosers:
+        llm.keep_alive = KEEP_ALIVE
+    models.worker.keep_alive = KEEP_ALIVE
+    teacher = models.teacher
+
+    def teacher_for(attempt):
+        llm = teacher(attempt)
+        llm.keep_alive = KEEP_ALIVE
+        return llm
+
+    return dataclasses.replace(models, teacher=teacher_for)
+
+
 def warmup(host=None):
-    """One throwaway prompt to each model, with the context size the loop uses for it (Ollama
-    reloads a model when num_ctx changes). Returns {"ok", "seconds": {model: s}, "message"}."""
+    """One throwaway prompt to each model, with the context size the loop uses for it: the 8B first
+    and the 14B last, so the 14B is the model left loaded (with one model loaded at a time, the
+    loop's first call, a 14B diagnosis or repair, then needs no load).
+    Returns {"ok", "seconds": {model: s}, "message"}."""
     host = host or ollama_host()
     out = {"ok": True, "seconds": {}, "message": ""}
-    for llm in (OllamaLLM(model=FROZEN_TEACHER["model"], host=host, num_ctx=g.TEACHER_CTX),
-                OllamaLLM(model=FROZEN_WORKER["model"], host=host)):  # the worker's default context
+    for llm in (worker_llm(host), teacher_llm(host)):
         t0 = time.time()
         try:
             llm.chat([{"role": "user", "content": "Reply with OK."}])
@@ -112,6 +144,29 @@ def warmup(host=None):
         out["seconds"][llm.model] = round(time.time() - t0, 1)
     out["message"] = "Warmed up " + ", ".join(f"{m} ({s} s)" for m, s in out["seconds"].items()) + "."
     return out
+
+
+def keep_warm(host=None):
+    """A one-token prompt to the 14B (same num_ctx as the loop, keep_alive=KEEP_ALIVE), so it stays
+    loaded. Returns {"ok", "seconds", "message"}. Never raises."""
+    host = host or ollama_host()
+    llm = teacher_llm(host)
+    body = {"model": llm.model, "messages": [{"role": "user", "content": "OK"}], "stream": False, "think": False,
+            "keep_alive": KEEP_ALIVE, "options": {**llm.options, "num_predict": 1}}
+    t0 = time.time()
+    try:
+        r = requests.post(f"{host}/api/chat", json=body, headers=ollama_headers(host), timeout=600)
+        r.raise_for_status()
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "seconds": round(time.time() - t0, 1),
+                "message": f"Keep-warm ping to {llm.model} at {host} failed: {e!r}"}
+    secs = round(time.time() - t0, 1)
+    return {"ok": True, "seconds": secs, "message": f"{llm.model} answered in {secs} s"}
+
+
+def now():
+    """The clock the page's Keep warm uses (tests swap the backend for a fake one)."""
+    return time.time()
 
 
 # ---- inputs ------------------------------------------------------------------------------------
@@ -223,7 +278,7 @@ def run_live(task_id, mode="full", on_progress=None, *, host=None, models=None, 
         if not chk["ok"]:
             send("setup", "error", message=chk["message"], error=None)
             return {"ok": False, "status": "error", "events": events, "state": None}
-        models = make_models(host)
+        models = live_models(host)
     replay_t0 = [time.time()]
     models = dataclasses.replace(
         models, on_step=lambda s: send("replay", "step", round(time.time() - replay_t0[0], 1), **step_payload(s)))
