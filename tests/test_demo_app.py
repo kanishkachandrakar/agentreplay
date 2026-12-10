@@ -5,6 +5,7 @@ so the page is driven by real events. No GPU, Ollama or dataset needed.
 Run from the repo root:  python -m pytest tests -q
 """
 import os
+import re
 import types
 
 import pytest
@@ -100,6 +101,50 @@ def test_missing_trace_is_a_message_not_a_stack_trace(task, tmp_path):
     at = app(fake_backend(task, tmp_path, trace_error=err))
     assert not at.exception
     assert any("Can't load task 575" in e.value and "No trace_575.json" in e.value for e in at.error)
+
+
+def sidebar_texts(at):
+    return " ".join(str(x.value) for kind in ("success", "info", "error", "caption") for x in getattr(at.sidebar, kind))
+
+
+def test_warmup_is_remembered_across_task_and_mode_changes(task, tmp_path):
+    be = fake_backend(task, tmp_path)
+    calls = []
+    be.warmup = lambda: calls.append(1) or {"ok": True, "seconds": {}, "message": "Warmed up qwen3:14b (1.0 s)."}
+    at = app(be)
+    assert "Not warmed up yet" in sidebar_texts(at)
+    at = at.sidebar.button(key="warmup").click().run()
+    assert re.search(r"Warmed up at \d\d:\d\d", sidebar_texts(at)) and "Not warmed up" not in sidebar_texts(at)
+    at.sidebar.radio(key="task").set_value(759)
+    at = at.run()
+    at.sidebar.radio(key="mode").set_value("full")
+    at = at.run()
+    page = sidebar_texts(at)
+    assert re.search(r"Warmed up at \d\d:\d\d", page) and "Not warmed up" not in page
+    assert "Warmed up qwen3:14b (1.0 s)." in page and len(calls) == 1  # no warm-up on reruns
+    assert at.sidebar.button(key="warmup").disabled is False  # still there to rerun by hand
+    at = at.sidebar.button(key="warmup").click().run()
+    assert len(calls) == 2
+
+
+def test_a_new_ollama_host_asks_for_warmup_again(task, tmp_path):
+    status = dict(UP)
+    be = fake_backend(task, tmp_path)
+    be.check_ollama = lambda: dict(status)
+    at = app(be).sidebar.button(key="warmup").click().run()
+    assert "Warmed up at" in sidebar_texts(at)
+    status["host"] = "http://other:11434"
+    at = at.sidebar.button(key="recheck").click().run()
+    assert "Not warmed up yet" in sidebar_texts(at) and "Warmed up at" not in sidebar_texts(at)
+
+
+def test_failed_warmup_shows_the_error_and_asks_again(task, tmp_path):
+    be = fake_backend(task, tmp_path)
+    be.warmup = lambda: {"ok": False, "seconds": {}, "message": "Warm-up of qwen3:14b failed: refused"}
+    at = app(be).sidebar.button(key="warmup").click().run()
+    assert "Warm-up of qwen3:14b failed" in sidebar_texts(at) and "Warmed up at" not in sidebar_texts(at)
+    at = at.run()
+    assert "Not warmed up yet" in sidebar_texts(at)
 
 
 def test_ollama_dropping_mid_run_shows_the_message(task, tmp_path):

@@ -13,6 +13,7 @@ Tests swap the backend by putting an object with the same functions in st.sessio
 import json
 import os
 import sys
+from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:  # `streamlit run demo/app.py` puts demo/ on the path, not the repo root
@@ -285,6 +286,32 @@ def draw_main(task, trace, events, mode, running):
 
 # ---- page --------------------------------------------------------------------------------------
 
+def draw_warmup(be, chk):
+    """The Warm up button and its status, remembered per Ollama host in st.session_state["warmups"].
+
+    A warm-up survives reruns (changing the task or mode); a different host asks again. The
+    button stays, to warm up again by hand. A failed warm-up forgets that host's earlier one.
+    """
+    host = chk.get("host") or be.ollama_host()
+    warmups = st.session_state.setdefault("warmups", {})
+    failed = None
+    if st.button("Warm up", key="warmup", disabled=not chk["ok"]):
+        with st.spinner("Sending one prompt to each model…"):
+            w = be.warmup()
+        if w["ok"]:
+            warmups[host] = {"at": datetime.now().strftime("%H:%M"), "message": w["message"]}
+        else:
+            warmups.pop(host, None)
+            failed = w["message"]
+    if failed:
+        st.error(failed)
+    elif host in warmups:
+        st.success(f"Warmed up at {warmups[host]['at']}")
+        st.caption(warmups[host]["message"])
+    elif chk["ok"]:
+        st.info("Not warmed up yet for this host: press Warm up before the first run (the first load is slow).")
+
+
 def main():
     st.set_page_config(page_title="AgentReplay demo", layout="wide")
     be = get_backend()
@@ -306,10 +333,7 @@ def main():
         mode = st.radio("Mode", ("fast", "full"), key="mode", horizontal=True,
                         help="fast: the diagnoses and vote are saved from the frozen run; repair, replay and "
                              "check run live. full: everything runs live.")
-        if st.button("Warm up", key="warmup", disabled=not chk["ok"]):
-            with st.spinner("Sending one prompt to each model…"):
-                w = be.warmup()
-            (st.success if w["ok"] else st.error)(w["message"])
+        draw_warmup(be, chk)
 
     if st.session_state.get("shown") != (tid, mode):  # a new task or mode clears the last run
         st.session_state.update(events=[], shown=(tid, mode))

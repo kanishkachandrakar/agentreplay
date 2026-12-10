@@ -307,7 +307,8 @@ Expected output:
 ```
 The browser opens the page. The sidebar shows a green Ollama box ("Ollama 0.40.16 at …: qwen3:8b
 500a1f067a9f, qwen3:14b bdbd181c33f2 (frozen IDs)") and the host in use. Pick a task (575, the default;
-643; or 759) and a mode, press **Warm up** once, then **Run**. **fast** shows the saved diagnoses and vote
+643; or 759) and a mode, press **Warm up** once, then **Run**. The sidebar then shows "Warmed up at HH:MM"
+while you change task or mode, and asks again only for a new Ollama host or a reloaded page. **fast** shows the saved diagnoses and vote
 with a "saved from the frozen run" badge and runs repair, replay and check live. **full** also runs
 the three diagnoses live. The page shows each phase with a spinner, then a check mark and its
 seconds. It also shows the diagnosis and vote cards, the repair next to the original step, the

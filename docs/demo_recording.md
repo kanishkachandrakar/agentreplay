@@ -21,7 +21,9 @@ frozen models on a Colab T4, the Streamlit page on the Mac. Timings below are fr
    once. Close other tabs and notifications (macOS: Focus → Do Not Disturb). Zoom the page so the
    whole width fits (Cmd + or Cmd −); 1920×1080 or the laptop's own resolution is fine.
 4. Do one untimed practice run of 643 in fast mode, so both models are loaded, then reload the
-   page so the recording starts clean.
+   page so the recording starts clean. The reload starts a new page session, so the sidebar asks
+   for a warm-up again; press **Warm up** once more (quick, the models are still loaded) so it
+   shows "Warmed up at HH:MM" on the recording.
 
 ## Record
 macOS: press **Cmd+Shift+5**, choose **Record Selected Portion** around the browser window, and
