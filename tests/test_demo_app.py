@@ -10,6 +10,7 @@ import types
 
 import pytest
 import requests
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from demo import backend
@@ -42,7 +43,17 @@ def fake_backend(task, tmp_path, status=UP, trace_error=None):
     return types.SimpleNamespace(
         check_ollama=lambda: dict(status), ollama_host=lambda: status["host"],
         warmup=lambda: {"ok": True, "seconds": {}, "message": "Warmed up."},
+        keep_warm=lambda: {"ok": True, "seconds": 0.2, "message": "qwen3:14b answered in 0.2 s"},
+        now=lambda: 1_000_000.0,
         load_task=lambda tid: task, load_trace=load_trace, run_live=run_live)
+
+
+@pytest.fixture(autouse=True)
+def fresh_ollama_log():
+    """The page keeps warm-ups in st.cache_resource, which outlives an AppTest: start each test empty."""
+    st.cache_resource.clear()
+    yield
+    st.cache_resource.clear()
 
 
 def app(be):
@@ -104,47 +115,114 @@ def test_missing_trace_is_a_message_not_a_stack_trace(task, tmp_path):
 
 
 def sidebar_texts(at):
-    return " ".join(str(x.value) for kind in ("success", "info", "error", "caption") for x in getattr(at.sidebar, kind))
+    return " ".join(str(x.value) for kind in ("success", "info", "warning", "error", "caption")
+                    for x in getattr(at.sidebar, kind))
 
 
-def test_warmup_is_remembered_across_task_and_mode_changes(task, tmp_path):
-    be = fake_backend(task, tmp_path)
+def counting(be, name, result):
     calls = []
-    be.warmup = lambda: calls.append(1) or {"ok": True, "seconds": {}, "message": "Warmed up qwen3:14b (1.0 s)."}
+    setattr(be, name, lambda: calls.append(1) or dict(result))
+    return calls
+
+
+def test_warmup_survives_reruns_and_a_new_session(task, tmp_path):
+    be = fake_backend(task, tmp_path)
+    calls = counting(be, "warmup", {"ok": True, "seconds": {}, "message": "Warmed up qwen3:8b (1.0 s), qwen3:14b (2.0 s)."})
     at = app(be)
-    assert "Not warmed up yet" in sidebar_texts(at)
+    assert "Last warm-up: none on this host." in sidebar_texts(at)
+    assert at.button(key="run").disabled is False  # Run never waits for a warm-up
+    assert not at.sidebar.info and "Not warmed up" not in sidebar_texts(at)  # no nag
     at = at.sidebar.button(key="warmup").click().run()
-    assert re.search(r"Warmed up at \d\d:\d\d", sidebar_texts(at)) and "Not warmed up" not in sidebar_texts(at)
+    assert re.search(r"Last warm-up \d\d:\d\d: Warmed up qwen3:8b", sidebar_texts(at))
     at.sidebar.radio(key="task").set_value(759)
     at = at.run()
     at.sidebar.radio(key="mode").set_value("full")
     at = at.run()
-    page = sidebar_texts(at)
-    assert re.search(r"Warmed up at \d\d:\d\d", page) and "Not warmed up" not in page
-    assert "Warmed up qwen3:14b (1.0 s)." in page and len(calls) == 1  # no warm-up on reruns
-    assert at.sidebar.button(key="warmup").disabled is False  # still there to rerun by hand
-    at = at.sidebar.button(key="warmup").click().run()
+    assert re.search(r"Last warm-up \d\d:\d\d", sidebar_texts(at))
+    at2 = app(be)  # a new page session, as after a reconnect past the session TTL or a reload
+    assert re.search(r"Last warm-up \d\d:\d\d", sidebar_texts(at2)) and len(calls) == 1
+    at2 = at2.sidebar.button(key="warmup").click().run()  # still there to rerun by hand
     assert len(calls) == 2
 
 
-def test_a_new_ollama_host_asks_for_warmup_again(task, tmp_path):
+def test_a_new_ollama_host_has_no_warmup_yet(task, tmp_path):
     status = dict(UP)
     be = fake_backend(task, tmp_path)
     be.check_ollama = lambda: dict(status)
     at = app(be).sidebar.button(key="warmup").click().run()
-    assert "Warmed up at" in sidebar_texts(at)
+    assert "Last warm-up " in sidebar_texts(at) and "none" not in sidebar_texts(at)
     status["host"] = "http://other:11434"
     at = at.sidebar.button(key="recheck").click().run()
-    assert "Not warmed up yet" in sidebar_texts(at) and "Warmed up at" not in sidebar_texts(at)
+    assert "Last warm-up: none on this host." in sidebar_texts(at)
+    assert at.button(key="run").disabled is False
 
 
-def test_failed_warmup_shows_the_error_and_asks_again(task, tmp_path):
+def test_failed_warmup_is_a_warning_and_keeps_the_last_one(task, tmp_path):
     be = fake_backend(task, tmp_path)
-    be.warmup = lambda: {"ok": False, "seconds": {}, "message": "Warm-up of qwen3:14b failed: refused"}
     at = app(be).sidebar.button(key="warmup").click().run()
-    assert "Warm-up of qwen3:14b failed" in sidebar_texts(at) and "Warmed up at" not in sidebar_texts(at)
+    be.warmup = lambda: {"ok": False, "seconds": {}, "message": "Warm-up of qwen3:14b failed: refused"}
+    at = at.sidebar.button(key="warmup").click().run()
+    assert "Warm-up of qwen3:14b failed" in sidebar_texts(at) and "Last warm-up " in sidebar_texts(at)
+    assert not at.sidebar.error and at.button(key="run").disabled is False
     at = at.run()
-    assert "Not warmed up yet" in sidebar_texts(at)
+    assert "failed" not in sidebar_texts(at)  # shown once, not kept
+
+
+def test_keep_warm_pings_the_14b_every_4_minutes(task, tmp_path):
+    clock = [1_000_000.0]
+    be = fake_backend(task, tmp_path)
+    be.now = lambda: clock[0]
+    pings = counting(be, "keep_warm", {"ok": True, "seconds": 0.2, "message": "qwen3:14b answered in 0.2 s"})
+    at = app(be)
+    assert at.sidebar.toggle(key="keep_warm").value is True  # on by default
+    assert pings == []  # opening the page doesn't ping
+    clock[0] += 120
+    at = at.run()
+    assert pings == []
+    clock[0] += 120  # 4 minutes since the page opened
+    at = at.run()
+    assert len(pings) == 1 and "Last keep-warm ping" in sidebar_texts(at)
+    at.sidebar.radio(key="task").set_value(759)
+    at = at.run()
+    assert len(pings) == 1  # a rerun right after doesn't ping again
+    clock[0] += 240
+    at = at.run()
+    assert len(pings) == 2
+    at = at.sidebar.button(key="warmup").click().run()  # a warm-up restarts the clock
+    clock[0] += 200
+    at = at.run()
+    assert len(pings) == 2
+    at.sidebar.toggle(key="keep_warm").set_value(False)
+    clock[0] += 1000
+    at = at.run()
+    assert len(pings) == 2 and "keep-warm" not in sidebar_texts(at)
+
+
+def test_keep_warm_failure_is_shown_and_retried_at_the_next_tick(task, tmp_path):
+    clock = [1_000_000.0]
+    be = fake_backend(task, tmp_path)
+    be.now = lambda: clock[0]
+    pings = counting(be, "keep_warm", {"ok": False, "seconds": 0.0, "message": "Keep-warm ping failed: refused"})
+    at = app(be)
+    clock[0] += 240
+    at = at.run()
+    assert len(pings) == 1 and "Keep-warm ping at" in sidebar_texts(at) and "failed" in sidebar_texts(at)
+    at = at.run()
+    assert len(pings) == 1  # not on every rerun
+    clock[0] += 240
+    at = at.run()
+    assert len(pings) == 2
+
+
+def test_keep_warm_does_not_ping_when_ollama_is_down(task, tmp_path):
+    clock = [1_000_000.0]
+    be = fake_backend(task, tmp_path, status=DOWN)
+    be.now = lambda: clock[0]
+    pings = counting(be, "keep_warm", {"ok": True, "seconds": 0.2, "message": "x"})
+    at = app(be)
+    clock[0] += 1000
+    at = at.run()
+    assert pings == [] and not at.exception
 
 
 def test_ollama_dropping_mid_run_shows_the_message(task, tmp_path):

@@ -2,8 +2,9 @@
 
 Run from the repo root (with the .venv active):  streamlit run demo/app.py
 
-The sidebar shows Ollama's status, the task picker (demo/sample_inputs.json), the mode and a
-warm-up button. The main page shows the question and the failed run, then follows run_live's
+The sidebar shows Ollama's status, the task picker (demo/sample_inputs.json), the mode, a
+warm-up button with the time of the last warm-up (information only: Run never waits for it) and a
+Keep warm toggle that pings the 14B every 4 minutes while the page is open. The main page shows the question and the failed run, then follows run_live's
 events: the progress list, the three diagnoses and the vote, the repair next to the original,
 the replayed steps as they run, the verdict (gold shown only after scoring) and the cost.
 Every page element is drawn from the event list, so the page looks the same live and after a rerun.
@@ -13,6 +14,7 @@ Tests swap the backend by putting an object with the same functions in st.sessio
 import json
 import os
 import sys
+import threading
 from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -24,6 +26,7 @@ import streamlit as st  # noqa: E402
 
 SAMPLES = os.path.join(ROOT, "demo", "sample_inputs.json")
 SAVED_BADGE = "saved from the frozen run"
+KEEP_WARM_EVERY = 240  # seconds between Keep warm pings to the 14B
 
 
 def get_backend():
@@ -286,30 +289,68 @@ def draw_main(task, trace, events, mode, running):
 
 # ---- page --------------------------------------------------------------------------------------
 
-def draw_warmup(be, chk):
-    """The Warm up button and its status, remembered per Ollama host in st.session_state["warmups"].
+@st.cache_resource
+def ollama_log():
+    """Warm-ups and keep-warm pings per Ollama host, shared by every page session of this Streamlit
+    server. Not st.session_state: Streamlit drops a session whose websocket has been gone for
+    server.disconnectedSessionTTL (120 s), e.g. a background tab or screen sharing, and the
+    reconnect starts a new, empty session; a reload does the same."""
+    return {"lock": threading.Lock(), "hosts": {}}
 
-    A warm-up survives reruns (changing the task or mode); a different host asks again. The
-    button stays, to warm up again by hand. A failed warm-up forgets that host's earlier one.
-    """
-    host = chk.get("host") or be.ollama_host()
-    warmups = st.session_state.setdefault("warmups", {})
-    failed = None
-    if st.button("Warm up", key="warmup", disabled=not chk["ok"]):
+
+def host_log(host):
+    """{"warmup": {at, message}, "ping": {at, ok, message}, "since": time the keep-warm clock started}."""
+    return ollama_log()["hosts"].setdefault(host, {})
+
+
+def hhmm(ts):
+    return datetime.fromtimestamp(ts).strftime("%H:%M")
+
+
+def draw_warmup(be, chk):
+    """The Warm up button and the time of the last warm-up on this host, as information only."""
+    log = host_log(chk.get("host") or be.ollama_host())
+    if st.button("Warm up", key="warmup", disabled=not chk["ok"],
+                 help="One prompt to each model (8B, then 14B) so the first run doesn't pay the load."):
         with st.spinner("Sending one prompt to each model…"):
             w = be.warmup()
         if w["ok"]:
-            warmups[host] = {"at": datetime.now().strftime("%H:%M"), "message": w["message"]}
+            log["warmup"] = {"at": be.now(), "message": w["message"]}
+            log["since"] = be.now()  # the 14B was just used: the keep-warm clock restarts
         else:
-            warmups.pop(host, None)
-            failed = w["message"]
-    if failed:
-        st.error(failed)
-    elif host in warmups:
-        st.success(f"Warmed up at {warmups[host]['at']}")
-        st.caption(warmups[host]["message"])
-    elif chk["ok"]:
-        st.info("Not warmed up yet for this host: press Warm up before the first run (the first load is slow).")
+            st.warning(w["message"])
+    if "warmup" in log:
+        st.caption(f"Last warm-up {hhmm(log['warmup']['at'])}: {log['warmup']['message']}")
+    else:
+        st.caption("Last warm-up: none on this host.")
+
+
+@st.fragment(run_every=KEEP_WARM_EVERY)
+def draw_keep_warm(be, chk):
+    """The Keep warm toggle. While the page is open (this fragment reruns every KEEP_WARM_EVERY
+    seconds), ping the 14B once KEEP_WARM_EVERY seconds have passed since the last warm-up or ping on
+    this host, or since the page was first opened. One server-wide lock, so several open pages don't
+    ping together. Reruns (a new task or mode) don't ping."""
+    on = st.toggle("Keep warm", value=True, key="keep_warm",
+                   help=f"Ping the 14B with a one-token prompt every {KEEP_WARM_EVERY // 60} minutes while this "
+                        "page is open, so it stays loaded (it is the first model each run calls).")
+    if not chk["ok"]:
+        return
+    lock, log = ollama_log()["lock"], host_log(chk.get("host") or be.ollama_host())
+    now = be.now()
+    if on and lock.acquire(blocking=False):
+        try:
+            log.setdefault("since", now)
+            if now - log["since"] >= KEEP_WARM_EVERY - 10:  # slack for the timer's jitter
+                p = be.keep_warm()
+                log["ping"] = {"at": now, "ok": p["ok"], "message": p["message"]}
+                log["since"] = now  # a failed ping too: try again at the next tick, not on every rerun
+        finally:
+            lock.release()
+    if on and "ping" in log:
+        ping = log["ping"]
+        st.caption(f"Last keep-warm ping {hhmm(ping['at'])}: {ping['message']}" if ping["ok"]
+                   else f"Keep-warm ping at {hhmm(ping['at'])} failed: {ping['message']}")
 
 
 def main():
@@ -334,6 +375,7 @@ def main():
                         help="fast: the diagnoses and vote are saved from the frozen run; repair, replay and "
                              "check run live. full: everything runs live.")
         draw_warmup(be, chk)
+        draw_keep_warm(be, chk)
 
     if st.session_state.get("shown") != (tid, mode):  # a new task or mode clears the last run
         st.session_state.update(events=[], shown=(tid, mode))

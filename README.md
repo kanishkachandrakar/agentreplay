@@ -272,7 +272,8 @@ picker, but it is not recovered on 0.40.16. All timings: [docs/demo_latency.md](
    - **Cloudflare quick tunnel (second choice), step 3b, only if 3a failed.** No account is needed,
      but quick tunnels are often rate-limited from Colab (HTTP 429). It prints a
      `https://<random>.trycloudflare.com` URL.
-3. Run step 4: one warm-up prompt to each model through the tunnel. Then, on the Mac:
+3. Run step 4: one warm-up prompt to each model through the tunnel (8B first, 14B last, so the 14B
+   stays loaded). It ends by printing `/api/ps`: the loaded model and its `expires_at`. Then, on the Mac:
    ```
    export OLLAMA_HOST=<the URL the notebook printed>
    python -m demo.backend 575 --mode fast     # check_ollama() runs first
@@ -307,8 +308,11 @@ Expected output:
 ```
 The browser opens the page. The sidebar shows a green Ollama box ("Ollama 0.40.16 at …: qwen3:8b
 500a1f067a9f, qwen3:14b bdbd181c33f2 (frozen IDs)") and the host in use. Pick a task (575, the default;
-643; or 759) and a mode, press **Warm up** once, then **Run**. The sidebar then shows "Warmed up at HH:MM"
-while you change task or mode, and asks again only for a new Ollama host or a reloaded page. **fast** shows the saved diagnoses and vote
+643; or 759) and a mode, press **Warm up** once, then **Run**. The sidebar shows "Last warm-up HH:MM"
+for that Ollama host, kept by the Streamlit server (it survives task and mode changes, reconnects and
+reloads). It is information only: **Run** never waits for it. **Keep warm** (on by default) pings the
+14B with a one-token prompt every 4 minutes while the page is open, and every model call from the
+demo sends `keep_alive=60m`, so Ollama keeps the model loaded between runs. **fast** shows the saved diagnoses and vote
 with a "saved from the frozen run" badge and runs repair, replay and check live. **full** also runs
 the three diagnoses live. The page shows each phase with a spinner, then a check mark and its
 seconds. It also shows the diagnosis and vote cards, the repair next to the original step, the
@@ -341,7 +345,8 @@ pipeline (oracle mode, attempt cap 1), not a copy of it.
 ```python
 from demo import backend
 backend.check_ollama()   # {"ok", "message", ...}: Ollama reachable, qwen3:8b and qwen3:14b at the frozen IDs
-backend.warmup()         # one throwaway prompt to each model
+backend.warmup()         # one throwaway prompt to each model, 8B first and 14B last
+backend.keep_warm()      # a one-token prompt to the 14B (the page's Keep warm toggle)
 backend.run_live(759, mode="fast", on_progress=print)
 ```
 or from the shell: `python -m demo.backend 759 --mode fast [--warmup]`.
