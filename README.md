@@ -286,7 +286,7 @@ picker, but it is not recovered on 0.40.16. All timings: [docs/demo_latency.md](
 `backend.warmup()` (or the page's **Warm up** button) first.
 
 To record the backup video of the demo, follow [docs/demo_recording.md](docs/demo_recording.md).
-Backup demo video (task 575 in full mode, then 643 in fast mode): VIDEO_LINK
+Backup demo video (task 575 in full mode, then 643 in fast mode): (https://drive.google.com/drive/u/0/folders/1_MFfA8L-9zhZOi0Phtx7Vw3O8RWCEtul) 
 
 The tunnel URL is public and has no password, so don't share it. It changes whenever the tunnel
 restarts. ngrok's free tier can show a browser warning page. For ngrok hosts only, the demo's Ollama
