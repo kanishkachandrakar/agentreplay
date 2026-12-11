@@ -286,7 +286,7 @@ picker, but it is not recovered on 0.40.16. All timings: [docs/demo_latency.md](
 `backend.warmup()` (or the page's **Warm up** button) first.
 
 To record the backup video of the demo, follow [docs/demo_recording.md](docs/demo_recording.md).
-Backup demo video (task 575 in full mode, then 643 in fast mode): (https://drive.google.com/drive/u/0/folders/1_MFfA8L-9zhZOi0Phtx7Vw3O8RWCEtul) 
+Backup demo video (task 575 in full mode, then 643 in fast mode): [https://drive.google.com/drive/u/0/folders/1_MFfA8L-9zhZOi0Phtx7Vw3O8RWCEtul]
 
 The tunnel URL is public and has no password, so don't share it. It changes whenever the tunnel
 restarts. ngrok's free tier can show a browser warning page. For ngrok hosts only, the demo's Ollama
@@ -428,7 +428,7 @@ committed: [data/README.md](data/README.md).
 - Worker: `qwen3:8b` via Ollama, model ID `500a1f067a9f`, temperature 0, seed 0, num_ctx 8192, frozen 2026-11-06.
 - Teacher: `qwen3:14b` via Ollama, model ID `bdbd181c33f2`, num_ctx 16384. Temperature 0 for the diagnoses and
   repair attempt 1; 0.7 (seed = attempt number) for repair attempts 2–3 and in the teacher-restart baseline.
-- Both are Ollama's default builds of these tags (quantization: QUANT_LEVEL, from `ollama show qwen3:14b`).
+- Both IDs are Ollama's 4-bit Q4_K_M builds (the `qwen3:8b-q4_K_M` and `qwen3:14b-q4_K_M` tags).
   All held-out runs use Ollama 0.40.16.
 - Pilot (50 dev questions): 38% failure rate, 18.1 s and 3.4 steps per question on average
   (`results/pilot/qwen3-8b_20261106-0703/summary.json`).
