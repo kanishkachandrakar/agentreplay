@@ -288,6 +288,8 @@ picker, but it is not recovered on 0.40.16. All timings: [docs/demo_latency.md](
 To record the backup video of the demo, follow [docs/demo_recording.md](docs/demo_recording.md).
 Backup demo video (task 575 in full mode, then 643 in fast mode): [https://drive.google.com/drive/u/0/folders/1_MFfA8L-9zhZOi0Phtx7Vw3O8RWCEtul]
 
+Demo recording (7 min): https://drive.google.com/file/d/1_3__dADNkCbIpnHC_cQDeEoOoKb4W89Z/view?usp=sharing
+
 The tunnel URL is public and has no password, so don't share it. It changes whenever the tunnel
 restarts. ngrok's free tier can show a browser warning page. For ngrok hosts only, the demo's Ollama
 client sends `ngrok-skip-browser-warning: true`, so API calls get through. Cloudflare ends a request
@@ -492,3 +494,8 @@ committed: [data/README.md](data/README.md).
   - Ablations: with the format check off, 9/50 (`results/graph/heldout_oracle_cap1_nofmt`); repaired
     at the human-labeled step, 15/50 at 3.6k tokens per task (`results/oracle_step/heldout`).
     Error analysis: `python -m scripts.error_analysis`.
+  - Hand check of the six held-out code recoveries (273, 496, 521, 522, 665, 740): each scored
+    answer was reproduced from the DABench data under the task's rules. Five hold. Task 521 does
+    not: dropping passengers with a missing age gives 0.76, and the gold 0.78 is reachable only by
+    filling in missing ages, which the task's constraints forbid. AgentReplay, error-only and
+    teacher-restart all "recover" 521; removing it lowers each by one run and changes no conclusion.
